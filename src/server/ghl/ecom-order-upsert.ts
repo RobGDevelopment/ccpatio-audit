@@ -619,6 +619,11 @@ export async function createGhlContactNote(
   if (!res.ok) throw new Error(res.error);
 }
 
+export type GhlOpportunityCustomField = {
+  id: string;
+  value: string;
+};
+
 export type GhlOpportunityRecord = {
   id: string;
   name: string;
@@ -630,11 +635,39 @@ export type GhlOpportunityRecord = {
   /** Read-only inputs to the 90-day omnichannel showroom-assist tagger. */
   createdAt?: string | null;
   updatedAt?: string | null;
+  /** Opportunity custom fields when GHL includes them on search / GET. */
+  customFields?: GhlOpportunityCustomField[];
 };
 
-function parseOpportunity(row: Record<string, unknown>): GhlOpportunityRecord | null {
+/** First of `fieldValue ?? fieldValueString ?? field_value ?? value` that is text (string or finite number). */
+function readOpportunityCustomFieldText(rec: Record<string, unknown>): string {
+  for (const key of ["fieldValue", "fieldValueString", "field_value", "value"] as const) {
+    const v = rec[key];
+    if (typeof v === "string" || (typeof v === "number" && Number.isFinite(v))) return text(v);
+  }
+  return "";
+}
+
+function parseOpportunityCustomFields(row: Record<string, unknown>): GhlOpportunityCustomField[] {
+  const raw = row.customFields ?? row.custom_fields ?? row.customField;
+  if (!Array.isArray(raw)) return [];
+  const out: GhlOpportunityCustomField[] = [];
+  for (const item of raw) {
+    const rec = asGhlRecord(item);
+    if (!rec) continue;
+    const id = text(rec.id) || text(rec.fieldId) || text(rec.customFieldId);
+    if (!id) continue;
+    // Reads: GET /opportunities/{id} and /opportunities/search return `fieldValue`,
+    // `fieldValueString`, `field_value` or `value`. Writes stay `field_value` (Version 2021-07-28).
+    out.push({ id, value: readOpportunityCustomFieldText(rec) });
+  }
+  return out;
+}
+
+export function parseOpportunity(row: Record<string, unknown>): GhlOpportunityRecord | null {
   const id = text(row.id);
   if (!id) return null;
+  const customFields = parseOpportunityCustomFields(row);
   return {
     id,
     name: text(row.name),
@@ -646,7 +679,36 @@ function parseOpportunity(row: Record<string, unknown>): GhlOpportunityRecord | 
     createdAt: text(row.createdAt) || text(row.dateAdded) || text(row.date_added) || null,
     updatedAt:
       text(row.updatedAt) || text(row.dateUpdated) || text(row.lastStageChangeAt) || text(row.lastStatusChangeAt) || null,
+    ...(customFields.length > 0 ? { customFields } : {}),
   };
+}
+
+/** Read one Opportunity custom-field value (trimmed). Null when the field is absent. */
+export function readGhlOpportunityCustomFieldValue(
+  opportunity:
+    | Pick<GhlOpportunityRecord, "customFields">
+    | Record<string, unknown>
+    | null
+    | undefined,
+  fieldId: string,
+): string | null {
+  const id = fieldId.trim();
+  if (!id || !opportunity) return null;
+  const fields = Array.isArray((opportunity as GhlOpportunityRecord).customFields)
+    ? ((opportunity as GhlOpportunityRecord).customFields ?? [])
+    : parseOpportunityCustomFields(opportunity as Record<string, unknown>);
+  const hit = fields.find((f) => f.id === id);
+  return hit ? hit.value : null;
+}
+
+/** True when the Opportunity already stores this exact trimmed status text. */
+export function opportunityStatusFieldUnchanged(
+  current: string | null | undefined,
+  incoming: string,
+): boolean {
+  const next = incoming.trim();
+  if (!next || current == null) return false;
+  return current.trim() === next;
 }
 
 export async function listOpenOpportunitiesForContact(
@@ -675,20 +737,115 @@ export function findOpenShowroomOpportunity(
   );
 }
 
+/**
+ * Phase 1 F7: exact `WOO-#<id>` token match. A plain substring test let `WOO-#123` match an
+ * Opportunity titled `WOO-#1234 — …`, so a replay of order 123 could update order 1234's deal.
+ * The id must end at a non-alphanumeric boundary (end, space, em dash, `)` …).
+ */
+export function ecomOpportunityNameHasOrderToken(
+  name: string,
+  wooOrderId: string | number,
+): boolean {
+  const id = String(wooOrderId ?? "").trim();
+  if (!id) return false;
+  const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?:^|[^A-Z0-9])WOO-#${escaped}(?![A-Z0-9])`, "i").test(name);
+}
+
 export function findExistingEcomOpportunity(
   openOpps: readonly GhlOpportunityRecord[],
   ecomPipelineId: string,
   wooOrderId: string | number,
 ): GhlOpportunityRecord | null {
   const ecom = ecomPipelineId.trim();
-  const token = `WOO-#${wooOrderId}`;
   return (
     openOpps.find(
       (o) =>
         (!ecom || o.pipelineId === ecom) &&
-        o.name.toUpperCase().includes(token.toUpperCase()),
+        ecomOpportunityNameHasOrderToken(o.name, wooOrderId),
     ) ?? null
   );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Phase 1 F7: rate-limit pause + gated Opportunity status message            */
+/* -------------------------------------------------------------------------- */
+
+/** Pause when GHL reports this many (or fewer) requests left in the window. */
+export const GHL_RATE_LIMIT_PAUSE_THRESHOLD = 3;
+export const GHL_RATE_LIMIT_PAUSE_MS = 10_000;
+
+/**
+ * Wrap GHL transport so a response with `X-RateLimit-Remaining <= 3` sleeps 10s before the
+ * next call (GHL burst limit is per location: a 429 storm would also slow live checkout sync).
+ */
+export function withGhlRateLimitPause(
+  http: GhlHttp,
+  sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
+): GhlHttp {
+  const pace = async (res: GhlResult, method: string): Promise<GhlResult> => {
+    const remaining = res.ok ? res.rateLimitRemaining : null;
+    if (typeof remaining === "number" && remaining <= GHL_RATE_LIMIT_PAUSE_THRESHOLD) {
+      logStructured("warn", "ghl-ecom-rate-limit-pause", {
+        method,
+        remaining,
+        pauseMs: GHL_RATE_LIMIT_PAUSE_MS,
+      });
+      await sleep(GHL_RATE_LIMIT_PAUSE_MS);
+    }
+    return res;
+  };
+  return {
+    get: async (path) => pace(await http.get(path), "GET"),
+    post: async (path, body) => pace(await http.post(path, body), "POST"),
+    put: async (path, body) => pace(await http.put(path, body), "PUT"),
+  };
+}
+
+export type GhlEcomStatusRouting = "log" | "live";
+
+/**
+ * `GHL_ECOM_STATUS_ROUTING`: `live` only when explicitly set; anything else is `log`.
+ * Read-only check (2026-12-23): `hzzyfjRFmLvuna74Smwe` "Ecom Status Message" is an
+ * OPPORTUNITY custom field (`opportunity.ecom_status_message`), so the status text belongs in
+ * the E-Commerce Opportunity's `customFields` (v2021-07-28 `field_value`), never on the Contact.
+ */
+export function getGhlEcomStatusRouting(
+  env: Record<string, string | undefined> = process.env,
+): GhlEcomStatusRouting {
+  return env.GHL_ECOM_STATUS_ROUTING?.trim().toLowerCase() === "live" ? "live" : "log";
+}
+
+export function buildEcomOrderPaidStatusMessage(input: {
+  wooOrderId: string;
+  customerName?: string | null;
+}): string {
+  const name = input.customerName?.trim() || "there";
+  return [
+    `Hi ${name},`,
+    `Thanks for your CC Patio order WOO-#${input.wooOrderId}.`,
+    "Status: Order received",
+    "We'll update you here as it moves into production.",
+    "— CC Patio",
+  ].join("\n");
+}
+
+/**
+ * The Opportunity custom-field entry for the status message, or why it is withheld.
+ * `log` (default) never writes; `live` writes only with the field id configured.
+ */
+export function planEcomStatusMessageField(input: {
+  env: Record<string, string | undefined>;
+  message: string | null | undefined;
+}):
+  | { write: true; field: { id: string; field_value: string } }
+  | { write: false; reason: "routing_log" | "field_unset" | "no_message" } {
+  const message = input.message?.trim();
+  if (!message) return { write: false, reason: "no_message" };
+  if (getGhlEcomStatusRouting(input.env) !== "live") return { write: false, reason: "routing_log" };
+  const fieldId = input.env.GHL_ECOM_CF_STATUS_MESSAGE?.trim();
+  if (!fieldId) return { write: false, reason: "field_unset" };
+  return { write: true, field: { id: fieldId, field_value: message } };
 }
 
 function readEcomPipelineEnv(env: Record<string, string | undefined> = process.env): {
@@ -769,9 +926,13 @@ export async function upsertGhlEcommerceOpportunity(input: {
   promisedByIso?: string | null;
   wooOrderId: string;
   attribution?: EcomOpportunityAttribution | null;
+  /** Phase 1 F7: written only when GHL_ECOM_STATUS_ROUTING=live (see planEcomStatusMessageField). */
+  statusMessage?: string | null;
+  /** Current Opportunity status-field text, when the matched Opportunity was already loaded. */
+  existingStatusFieldValue?: string | null;
   http?: GhlHttp;
   env?: Record<string, string | undefined>;
-}): Promise<{ opportunityId: string; created: boolean }> {
+}): Promise<{ opportunityId: string; created: boolean; statusFieldSkipReason?: "unchanged" | null }> {
   const http = input.http ?? { get: ghlGet, post: ghlPost, put: ghlPut };
   const envCfg = readEcomPipelineEnv(input.env ?? process.env);
   if (!envCfg.pipelineId) throw new Error("GHL_ECOM_PIPELINE_ID is not configured.");
@@ -794,6 +955,30 @@ export async function upsertGhlEcommerceOpportunity(input: {
     deepLink: buildEcomHubDeepLink(input.contactId),
     attribution: input.attribution ?? null,
   });
+  // Never overwrite a later stage's status text on a replay.
+  const statusField = planEcomStatusMessageField({
+    env: input.env ?? process.env,
+    message: alreadyProgressed ? null : input.statusMessage,
+  });
+  let statusFieldSkipReason: "unchanged" | null = null;
+  if (statusField.write) {
+    if (opportunityStatusFieldUnchanged(input.existingStatusFieldValue, statusField.field.field_value)) {
+      statusFieldSkipReason = "unchanged";
+      logStructured("info", "ghl-ecom-status-field-unchanged", {
+        wooOrderId: input.wooOrderId,
+        model: "opportunity",
+        reason: "unchanged",
+      });
+    } else {
+      customFields.push(statusField.field);
+    }
+  } else if (statusField.reason === "routing_log" && !alreadyProgressed) {
+    logStructured("info", "ghl-ecom-status-routing-dry-run", {
+      wooOrderId: input.wooOrderId,
+      model: "opportunity",
+      routing: "log",
+    });
+  }
 
   const basePayload: Record<string, unknown> = {
     name: input.title,
@@ -811,7 +996,7 @@ export async function upsertGhlEcommerceOpportunity(input: {
     const id = input.existingOpportunityId.trim();
     const updated = await http.put(`/opportunities/${encodeURIComponent(id)}`, basePayload);
     if (!updated.ok) throw new Error(updated.error);
-    return { opportunityId: id, created: false };
+    return { opportunityId: id, created: false, statusFieldSkipReason };
   }
 
   const created = await http.post("/opportunities/", basePayload);
@@ -820,7 +1005,7 @@ export async function upsertGhlEcommerceOpportunity(input: {
   const opp = asGhlRecord(root?.opportunity) ?? root;
   const id = text(opp?.id);
   if (!id) throw new Error("GoHighLevel opportunity create returned no id.");
-  return { opportunityId: id, created: true };
+  return { opportunityId: id, created: true, statusFieldSkipReason };
 }
 
 /* -------------------------------------------------------------------------- */
@@ -835,6 +1020,8 @@ export type EcomUpsertDeps = {
   now?: () => Date;
   /** Prior mirror / opportunity count override for repeat-buyer tests. */
   countPriorOrdersForContact?: (contactId: string) => Promise<number>;
+  /** Phase 1 F7: injectable sleep for the X-RateLimit-Remaining <= 3 pause. */
+  sleep?: (ms: number) => Promise<void>;
 };
 
 export type EcomUpsertResult = {
@@ -1002,7 +1189,10 @@ export async function upsertWooPaidOrderToGhl(
 ): Promise<EcomUpsertResult> {
   const mode = (deps.getMode ?? getGhlEcomSyncMode)();
   const mutate = canMutateGhlEcom(mode);
-  const http = deps.http ?? { get: ghlGet, post: ghlPost, put: ghlPut };
+  const http = withGhlRateLimitPause(
+    deps.http ?? { get: ghlGet, post: ghlPost, put: ghlPut },
+    deps.sleep,
+  );
   const env = deps.env ?? process.env;
   const db = deps.db ?? getDb();
   const now = deps.now ?? (() => new Date());
@@ -1211,6 +1401,13 @@ export async function upsertWooPaidOrderToGhl(
         coupons: attribution.coupons,
         assistedByRepId: omnichannelAssist.assisted ? omnichannelAssist.repId : null,
       },
+      statusMessage: buildEcomOrderPaidStatusMessage({ wooOrderId, customerName }),
+      existingStatusFieldValue: existingEcomOpp
+        ? readGhlOpportunityCustomFieldValue(
+            existingEcomOpp,
+            env.GHL_ECOM_CF_STATUS_MESSAGE?.trim() ?? "",
+          )
+        : null,
       http,
       env,
     });

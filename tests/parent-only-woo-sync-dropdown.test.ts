@@ -60,6 +60,8 @@ const BRAVADA_WOO_SIMPLE: WooProductSnapshot = {
   regularPrice: 2490,
   description: "Hub story",
   shortDescription: "Hub short",
+  // Phase 0c: the SEO summary compares against Rank Math meta, not short_description.
+  seoDescription: "Hub short",
   imageUrl: "https://cdn.example/bravada.jpg",
   galleryImageUrls: [],
   stockStatus: "instock",
@@ -275,6 +277,7 @@ describe("parent-only-woo-sync-dropdown", () => {
           regularPrice: null,
           description: "Ocean story",
           shortDescription: "Ocean short",
+          seoDescription: "Ocean short",
           imageUrl: "https://cdn.example/ocean.jpg",
           stockStatus: "instock",
           categoriesSummary: "Ocean",

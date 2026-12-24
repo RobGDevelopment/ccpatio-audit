@@ -24,8 +24,14 @@ import {
   type SectionalComponentCatalogInfo,
 } from "@/server/ecommerce/sectional-bundle-pure";
 import { normalizeSizeChildDisplayTitle } from "@/server/ecommerce/title-clean";
+import { bustWooPullFeedCache } from "@/server/ecommerce/pull-feed-cache-bust";
+import {
+  validateGalleryPermutation,
+  withGalleryCuratedLock,
+} from "@/server/ecommerce/gallery-curation-pure";
 import {
   isRemovedStorefrontAddon,
+  mergeFamilyAddonsForSibling,
   mergeIncomingAddonsPreservingDisabledHubOnly,
   normalizeAssignedAddonEntries,
   normalizePricingMode,
@@ -448,6 +454,7 @@ export async function setProductAddonAssignmentAction(input: {
     }
 
     revalidatePath("/embed/admin/master-catalog");
+    await bustWooPullFeedCache();
     return { ok: true, globalSku: listing.globalSku, assignedAddons: after };
   } catch (error: unknown) {
     return {
@@ -689,6 +696,8 @@ export async function resolveAndSyncHubWooRowAction(input: {
       savedHubOnly?: boolean;
       batchId?: string | null;
       dryRun?: boolean;
+      /** Phase 0a: true when the Website Push Lock kept this a Practice run. */
+      practice?: boolean;
       liveWriteActive?: boolean;
       preservedWebsiteCategories?: boolean;
       pushError?: string;
@@ -845,8 +854,32 @@ export async function resolveAndSyncHubWooRowAction(input: {
       };
     }
 
+    // Phase 0a Website Push Lock: Hub choices above are saved; the website push is
+    // Practice (no Woo I/O, no Woo-push audit row) until both catalog switches are live.
+    const { assertCatalogWriteAllowed, CATALOG_PRACTICE_MESSAGE } = await import(
+      "@/server/catalog/publish-guard"
+    );
+    if (!assertCatalogWriteAllowed().allowed) {
+      revalidatePath("/embed/admin/master-catalog");
+      return {
+        ok: true,
+        globalSku,
+        appliedFields: applied.applied.map((a) => a.field),
+        pushed: false,
+        dryRun: true,
+        practice: true,
+        liveWriteActive: false,
+        preservedWebsiteCategories: categoryProtection.preserveWebsiteCategories,
+        pushError: CATALOG_PRACTICE_MESSAGE,
+      };
+    }
+
     const pushed = await pushSkuToWoo(globalSku, input.embedToken, {
       preserveWebsiteCategories: categoryProtection.preserveWebsiteCategories,
+      // An explicit "Keep Hub" on a photo field is the operator's overwrite request;
+      // otherwise the live WordPress gallery is preserved (Phase 0a default).
+      overwriteLegacyMedia:
+        safeChoices.image_url === "keep_hub" || safeChoices.gallery_images === "keep_hub",
     });
     try {
       await writePortalAuditEntry({
@@ -944,6 +977,7 @@ export async function resolveAndSyncHubWooFamilyAction(input: {
       savedHubOnly?: boolean;
       batchId?: string | null;
       dryRun?: boolean;
+      practice?: boolean;
       liveWriteActive?: boolean;
       preservedWebsiteCategories?: boolean;
       pushError?: string;
@@ -1967,12 +2001,25 @@ export async function saveProductHubAddonsFromModalAction(input: {
       }
     }
 
-    // NEW P1-6: Check priceOverride mutations across primary AND every target family sibling
-    // BEFORE executing any database write.
+    // NEW P1-6 / Phase 5.1: Check priceOverride mutations across primary AND every target
+    // family sibling BEFORE executing any database write. Each sibling is evaluated against
+    // its OWN merged-after list (existing overrides carried forward for SKUs whose primary
+    // override this save did not change), so partner saves never trip the admin guard.
+    const siblingNext = new Map<string, AssignedAddonEntry[]>();
+    for (const sib of beforeSiblings) {
+      siblingNext.set(
+        sib.id,
+        mergeFamilyAddonsForSibling({
+          primaryBefore: beforePrimary,
+          primaryAfter: normalized,
+          siblingBefore: sib.assigned_addons,
+        }),
+      );
+    }
     const anyPriceOverrideMutation =
       hasAddonPriceOverrideMutation(beforePrimary, normalized) ||
       beforeSiblings.some((sib) =>
-        hasAddonPriceOverrideMutation(sib.assigned_addons, normalized),
+        hasAddonPriceOverrideMutation(sib.assigned_addons, siblingNext.get(sib.id) ?? []),
       );
     if (anyPriceOverrideMutation) {
       await requireAdminPriceEditAccess(input.embedToken);
@@ -1987,10 +2034,11 @@ export async function saveProductHubAddonsFromModalAction(input: {
     for (const sib of beforeSiblings) {
       await db
         .update(ecommerce_listings)
-        .set({ assigned_addons: normalized, updated_at: new Date() })
+        .set({ assigned_addons: siblingNext.get(sib.id) ?? normalized, updated_at: new Date() })
         .where(eq(ecommerce_listings.id, sib.id));
       updatedSiblingSkus.push(sib.global_sku);
     }
+    await bustWooPullFeedCache();
 
     try {
       const { writePortalAuditEntry, resolvePortalActorLabel } = await import(
@@ -3844,6 +3892,7 @@ export async function toggleParentAssignedAddonAction(input: {
     }
 
     revalidatePath("/embed/admin/master-catalog");
+    await bustWooPullFeedCache();
     return { ok: true };
   } catch (error: unknown) {
     return {
@@ -3897,6 +3946,7 @@ export async function removeProductGalleryImageAction(input: {
         id: ecommerce_listings.id,
         galleryImageUrls: ecommerce_listings.gallery_image_urls,
         posterUrl: ecommerce_listings.model_3d_poster_url,
+        operatorLockedFields: ecommerce_listings.operator_locked_fields,
       })
       .from(ecommerce_listings)
       .where(
@@ -3948,6 +3998,14 @@ export async function removeProductGalleryImageAction(input: {
       .set({
         gallery_image_urls: nextGallery,
         model_3d_poster_url: nextHero,
+        // Phase 5.1: mark the gallery operator-curated so the next Hub → Woo push sends
+        // Hub's exact list (the deleted photo leaves WooCommerce too) and the fill-empty
+        // harvest never re-fills a gallery the operator emptied on purpose.
+        operator_locked_fields: withGalleryCuratedLock(
+          Array.isArray(listing.operatorLockedFields)
+            ? (listing.operatorLockedFields as unknown[])
+            : [],
+        ),
         model_3d_updated_at: new Date(),
         updated_at: new Date(),
       })
@@ -3971,11 +4029,109 @@ export async function removeProductGalleryImageAction(input: {
       });
 
     revalidatePath("/embed/admin/master-catalog");
+    await bustWooPullFeedCache();
     return { ok: true, imageUrl: nextHero, galleryUrls: nextGallery };
   } catch (error: unknown) {
     return {
       ok: false,
       error: sanitizePortalActionError(error, "Failed to delete product image"),
+    };
+  }
+}
+
+/**
+ * Phase 5.1: re-order a product's gallery photos. `urls` must be an exact
+ * permutation of the stored `ecommerce_listings.gallery_image_urls` (no added,
+ * missing or duplicate URLs); the hero is untouched. Marks the gallery
+ * operator-curated so the next Hub → Woo push sends this exact order.
+ */
+export async function reorderProductGalleryImagesAction(input: {
+  sku: string;
+  urls: string[];
+  embedToken?: string | null;
+}): Promise<{ ok: true; galleryUrls: string[] } | { ok: false; error: string }> {
+  const session = await resolvePortalSession(input.embedToken);
+  if (!session) return { ok: false, error: "Unauthorized embed session." };
+  if (
+    !canEditCatalogMerchandising({
+      email: session.email,
+      role: session.ghl_role,
+      embedSession: isEmbedPrincipal(session),
+      partnerSession: isPartnerSession(session),
+    })
+  ) {
+    return { ok: false, error: "Forbidden: catalog merchandising edit denied." };
+  }
+
+  const globalSku = String(input.sku ?? "").trim().toUpperCase();
+  if (!globalSku) return { ok: false, error: "SKU is required." };
+
+  try {
+    const db = getDb();
+    const [listing] = await db
+      .select({
+        id: ecommerce_listings.id,
+        galleryImageUrls: ecommerce_listings.gallery_image_urls,
+        operatorLockedFields: ecommerce_listings.operator_locked_fields,
+      })
+      .from(ecommerce_listings)
+      .where(
+        and(
+          isNull(ecommerce_listings.archived_at),
+          eq(ecommerce_listings.global_sku, globalSku),
+        ),
+      )
+      .limit(1);
+    if (!listing) return { ok: false, error: `Listing ${globalSku} not found.` };
+
+    const prevGallery = Array.isArray(listing.galleryImageUrls)
+      ? (listing.galleryImageUrls as unknown[])
+      : [];
+    const check = validateGalleryPermutation(prevGallery, input.urls);
+    if (!check.ok) return { ok: false, error: check.error };
+
+    await db
+      .update(ecommerce_listings)
+      .set({
+        gallery_image_urls: check.urls,
+        operator_locked_fields: withGalleryCuratedLock(
+          Array.isArray(listing.operatorLockedFields)
+            ? (listing.operatorLockedFields as unknown[])
+            : [],
+        ),
+        updated_at: new Date(),
+      })
+      .where(eq(ecommerce_listings.id, listing.id));
+
+    try {
+      const { writePortalAuditEntry, resolvePortalActorLabel } = await import(
+        "@/server/ecommerce/portal-audit-log"
+      );
+      await writePortalAuditEntry({
+        actor: {
+          email: session.email,
+          label: resolvePortalActorLabel(session.email, session.name),
+        },
+        actionType: "product_updated",
+        entityType: "product",
+        entityId: listing.id,
+        entitySku: globalSku,
+        summary: `Re-ordered ${check.urls.length} gallery photo(s) on ${globalSku}`,
+        beforeState: { gallery_image_urls: prevGallery },
+        afterState: { gallery_image_urls: check.urls },
+        undoable: true,
+      });
+    } catch {
+      // Audit best-effort
+    }
+
+    revalidatePath("/embed/admin/master-catalog");
+    await bustWooPullFeedCache();
+    return { ok: true, galleryUrls: check.urls };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      error: sanitizePortalActionError(error, "Failed to re-order product gallery"),
     };
   }
 }

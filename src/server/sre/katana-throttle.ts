@@ -2,8 +2,9 @@
  * Phase 9 Task 5 — Katana throttle (<= 1 req/s, cross-instance) + priority lane.
  *
  * Katana is a single live tenant with no sandbox. Three layers, outermost first:
- *  1. Inngest concurrency key `KATANA_TENANT_CONCURRENCY`: at most ONE Katana-calling
- *     function step runs at a time across the whole env (works across serverless instances).
+ *  1. Inngest concurrency keys: `KATANA_TENANT_CONCURRENCY` serializes live-order work and
+ *     `KATANA_CATALOG_BG_CONCURRENCY` serializes catalog / PIM background work (Phase 1 F6),
+ *     each env-wide, so a catalog crawl never sits in front of a paid order.
  *  2. This module's Postgres token bucket: the cross-instance 1 req/s guard for every
  *     `katanaFetch`, including requests made outside Inngest (server actions, scripts).
  *     Capacity 2 with a reserved priority share so Place Hold / executive sync never starve
@@ -12,6 +13,7 @@
  *     cannot be the sole guard. CLI scripts install their own interval pacer; a pacer set
  *     explicitly ALWAYS wins over the shared bucket.
  */
+import { AsyncLocalStorage } from "node:async_hooks";
 import { sql } from "drizzle-orm";
 import {
   computeKatanaEffectiveTokens,
@@ -35,6 +37,17 @@ export const KATANA_TENANT_CONCURRENCY = {
   limit: 1,
 } as const;
 
+/**
+ * Phase 1 (F6): catalog / PIM background jobs run on their OWN Inngest lane so a long catalog
+ * crawl never queues a paid Woo order behind it. Both lanes still share the one Postgres token
+ * bucket below, and the catalog lane is capped at 30% of the tenant budget (70/30 split).
+ */
+export const KATANA_CATALOG_BG_CONCURRENCY = {
+  scope: "env",
+  key: '"katana-catalog-bg"',
+  limit: 1,
+} as const;
+
 export const KATANA_BUCKET_KEY = "katana:api";
 /** Debounce / single-flight lock for background showroom sync triggers. */
 export const KATANA_SYNC_LOCK_KEY = "katana:showroom-sync-lock";
@@ -52,6 +65,99 @@ export const KATANA_BUCKET_MAX_WAIT_MS = 30_000;
 export const KATANA_PRIORITY_MAX_WAIT_MS = 5_000;
 export const KATANA_BULK_MIN_TOKENS = 2;
 export const KATANA_PRIORITY_MIN_TOKENS = 1;
+
+// ── 70/30 live-order vs catalog budget split ────────────────────────────────
+export const KATANA_LIVE_ORDER_BUDGET_SHARE = 0.7;
+export const KATANA_CATALOG_BUDGET_SHARE = 0.3;
+/** Tokens of the shared 60-token bucket that catalog work can never touch (42). */
+export const KATANA_LIVE_ORDER_RESERVED_TOKENS = Math.round(
+  KATANA_BUCKET_CAPACITY * KATANA_LIVE_ORDER_BUDGET_SHARE,
+);
+/** Catalog may only take from the shared bucket while it holds MORE than the live reserve. */
+export const KATANA_CATALOG_MIN_TOKENS = KATANA_LIVE_ORDER_RESERVED_TOKENS + 1;
+/** Catalog's own sub-bucket: 30% of the tenant rate (0.3 req/s, 18 burst). */
+export const KATANA_CATALOG_BUCKET_KEY = "katana:catalog-bg";
+export const KATANA_CATALOG_BUCKET_CAPACITY = Math.round(
+  KATANA_BUCKET_CAPACITY * KATANA_CATALOG_BUDGET_SHARE,
+);
+export const KATANA_CATALOG_BUCKET_RATE_PER_SEC =
+  KATANA_BUCKET_RATE_PER_SEC * KATANA_CATALOG_BUDGET_SHARE;
+/**
+ * Retry-After handed to Inngest when the catalog lane is starved (429 backoff): long enough for
+ * the shared bucket to refill past the live-order reserve at 1 token/s.
+ */
+export const KATANA_CATALOG_RETRY_AFTER_MS = 45_000;
+
+export type KatanaBudgetLane = "live-order" | "catalog-bg";
+const katanaBudgetLaneStore = new AsyncLocalStorage<KatanaBudgetLane>();
+
+/**
+ * Run Katana calls on the catalog budget. Call it INSIDE the step callback
+ * (`runKatanaStep(step, id, () => runWithKatanaCatalogBudget(fn))`): Inngest runs step bodies
+ * outside the handler's async context, so wrapping the handler would not reach them.
+ */
+export function runWithKatanaCatalogBudget<T>(fn: () => Promise<T>): Promise<T> {
+  return katanaBudgetLaneStore.run("catalog-bg", fn);
+}
+
+/** Everything not explicitly on the catalog budget is a live-order call. */
+export function resolveKatanaBudgetLane(): KatanaBudgetLane {
+  return katanaBudgetLaneStore.getStore() === "catalog-bg" ? "catalog-bg" : "live-order";
+}
+
+export type KatanaTokenTake = {
+  key: string;
+  capacity: number;
+  ratePerSec: number;
+  minTokensToTake: number;
+  maxWaitMs: number;
+  /** Retry-After delay (ms) put on the 429 when this take times out (undefined = 65s ceiling). */
+  retryAfterMs?: number;
+};
+
+/**
+ * Pure plan of the token takes for one Katana request.
+ *  - live-order: ONE take from the shared bucket, unchanged (bulk min 2 / priority min 1).
+ *  - catalog-bg: the 30% sub-bucket first, then the shared bucket above the 42-token live
+ *    reserve. Live orders therefore always find >= 42 tokens catalog could not spend.
+ */
+export function planKatanaTokenTakes(
+  budget: KatanaBudgetLane,
+  lane: "bulk" | "priority",
+): KatanaTokenTake[] {
+  if (budget === "catalog-bg") {
+    return [
+      {
+        key: KATANA_CATALOG_BUCKET_KEY,
+        capacity: KATANA_CATALOG_BUCKET_CAPACITY,
+        ratePerSec: KATANA_CATALOG_BUCKET_RATE_PER_SEC,
+        minTokensToTake: 1,
+        maxWaitMs: clampKatanaWaitMs(KATANA_BUCKET_MAX_WAIT_MS),
+        retryAfterMs: KATANA_CATALOG_RETRY_AFTER_MS,
+      },
+      {
+        key: KATANA_BUCKET_KEY,
+        capacity: KATANA_BUCKET_CAPACITY,
+        ratePerSec: KATANA_BUCKET_RATE_PER_SEC,
+        minTokensToTake: KATANA_CATALOG_MIN_TOKENS,
+        maxWaitMs: clampKatanaWaitMs(KATANA_BUCKET_MAX_WAIT_MS),
+        retryAfterMs: KATANA_CATALOG_RETRY_AFTER_MS,
+      },
+    ];
+  }
+  const isPriority = lane === "priority";
+  return [
+    {
+      key: KATANA_BUCKET_KEY,
+      capacity: KATANA_BUCKET_CAPACITY,
+      ratePerSec: KATANA_BUCKET_RATE_PER_SEC,
+      minTokensToTake: isPriority ? KATANA_PRIORITY_MIN_TOKENS : KATANA_BULK_MIN_TOKENS,
+      maxWaitMs: clampKatanaWaitMs(
+        isPriority ? KATANA_PRIORITY_MAX_WAIT_MS : KATANA_BUCKET_MAX_WAIT_MS,
+      ),
+    },
+  ];
+}
 
 /**
  * ON by default in the app runtime. OFF under Vitest, with KATANA_SHARED_BUCKET=off, or
@@ -161,24 +267,33 @@ export function createKatanaSharedBucketPacer(
         { status: 503, code: KATANA_RATE_LIMIT_NO_DATABASE },
       );
     }
-    const lane = resolveLane();
-    const isPriority = lane === "priority";
+    const budget = resolveKatanaBudgetLane();
     try {
-      await acquire({
-        db: resolveDb(),
-        key: KATANA_BUCKET_KEY,
-        capacity: KATANA_BUCKET_CAPACITY,
-        ratePerSec: KATANA_BUCKET_RATE_PER_SEC,
-        minTokensToTake: isPriority ? KATANA_PRIORITY_MIN_TOKENS : KATANA_BULK_MIN_TOKENS,
-        maxWaitMs: clampKatanaWaitMs(
-          isPriority ? KATANA_PRIORITY_MAX_WAIT_MS : KATANA_BUCKET_MAX_WAIT_MS,
-        ),
-        onTimeout: (waited) =>
-          new KatanaApiError(
-            `Katana shared rate-limit bucket: no token available after ${waited}ms. Deferring.`,
-            { status: 429, code: "RATE_LIMIT" },
-          ),
-      });
+      for (const take of planKatanaTokenTakes(budget, resolveLane())) {
+        await acquire({
+          db: resolveDb(),
+          key: take.key,
+          capacity: take.capacity,
+          ratePerSec: take.ratePerSec,
+          minTokensToTake: take.minTokensToTake,
+          maxWaitMs: take.maxWaitMs,
+          onTimeout: (waited) =>
+            new KatanaApiError(
+              budget === "catalog-bg"
+                ? `Katana catalog budget (30%) exhausted after ${waited}ms; live orders keep the reserve. Deferring.`
+                : `Katana shared rate-limit bucket: no token available after ${waited}ms. Deferring.`,
+              {
+                status: 429,
+                code: "RATE_LIMIT",
+                // Epoch SECONDS, like Katana's X-Ratelimit-Reset: runKatanaStep turns it into an
+                // Inngest RetryAfterError and catalog-reconcile's in-step retry reads it as seconds.
+                ...(take.retryAfterMs
+                  ? { rateLimitReset: Math.ceil((now() + take.retryAfterMs) / 1000) }
+                  : {}),
+              },
+            ),
+        });
+      }
     } catch (error) {
       if (isUndefinedTable(error)) {
         await alertTableMissingOnce(alert, now());

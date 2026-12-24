@@ -1,0 +1,112 @@
+{
+  "phaseNumber": 2,
+  "phaseTitlePlainEnglish": "Phone app shell: sign-in, Home, Products and Apps for CC Patio staff",
+  "executiveSummary": "Phase 2 gives CC Patio staff a phone app they can add to their home screen. Staff sign in with a 6-digit code sent to their work email, then see Home (is the website in Practice Mode, and is inventory syncing), Products (search the catalog with real furniture sizes, MSRP and photos) and Apps (Showroom Dark or Arizona Daylight screen, inventory sync detail, a HighLevel shortcut and sign out). Nothing in this phase can change the website, orders, payments or the books. The review found one important gap: PrimeView partner accounts could be sent in circles between the sign-in screen and Home. Leadership decided partner accounts never use the staff phone app and are never added to the staff list, so every partner now gets one clear 'staff only' screen that points them back to the Partner Portal on their computer.",
+  "whatWasBuilt": [
+    "Sign-in with a 6-digit email code. While email codes are switched off, the screen says so in plain English instead of failing.",
+    "Home: a Website Sync badge (Practice Mode or Live) and an Inventory Sync badge that turns red when the last inventory update failed.",
+    "Products: search by name or SKU, up to 30 products at a time, showing real furniture sizes (never the shipping-crate size), MSRP and the first product photo. Tapping a photo opens it inside the app.",
+    "Apps: switch between Showroom Dark and Arizona Daylight (high-contrast for bright sun), inventory sync detail, an Open HighLevel button and Sign out.",
+    "Add-to-home-screen support (app name, icons, full-screen launch) for iPhone and Android.",
+    "A master off switch: until it is turned on, every phone page answers 'not found' and the phone data service answers 'unavailable'."
+  ],
+  "bugsCaughtAndRepaired": [
+    {
+      "titlePlainEnglish": "PrimeView partners could bounce between the sign-in screen and Home",
+      "whatHappened": "The front door sent PrimeView approvers toward Home, but the page itself checked the staff list first. PrimeView accounts are not on the staff list, so they were sent back to sign-in. Plain partner sessions from the Partner Portal were also sent to sign-in instead of being told the app is staff only.",
+      "howRepaired": "Every partner account (PrimeView or anyone outside CC Patio) now gets the same 'This page is for CC Patio staff' screen (HTTP 403) on every phone page and phone data address, from both the front door and the page check. The partner check now runs before the staff-list check, so it can never turn into a sign-in bounce. The old 'PrimeView may use Home and Products' exception was removed. The desktop Partner Portal is unchanged and still works."
+    },
+    {
+      "titlePlainEnglish": "Two older staff-list routines could have added partners to the staff list",
+      "whatHappened": "A Phase 1 setup routine added the two PrimeView approvers to the staff list whenever the older HighLevel sign-in code was requested, and the HighLevel user import would add or re-activate any HighLevel user, partners included.",
+      "howRepaired": "Both routines now skip partner accounts. Only CC Patio staff can be added. The live staff list was checked read-only and has no active PrimeView rows; nothing was written to it."
+    },
+    {
+      "titlePlainEnglish": "Home-screen icons pointed at an address that would not exist",
+      "whatHappened": "The standard icon file put a changing code in the icon address, so the app manifest's fixed icon addresses would have returned 'not found'.",
+      "howRepaired": "Fixed icon addresses (/m/icon/192 and /m/icon/512) now serve the PNG icons the manifest lists."
+    }
+  ],
+  "safetySwitches": [
+    {
+      "label": "Phone app master switch",
+      "currentMode": "Off in production",
+      "statusNote": "Turned on only for this practice run on this computer."
+    },
+    {
+      "label": "Email sign-in codes",
+      "currentMode": "Off",
+      "statusNote": "The sign-in screen shows 'Email sign-in codes are paused'."
+    },
+    {
+      "label": "Website Sync (product pushes)",
+      "currentMode": "Practice Mode",
+      "statusNote": "No product changes can reach the website."
+    },
+    {
+      "label": "Order, payment and accounting sync",
+      "currentMode": "Log only",
+      "statusNote": "Practice run used log-only mode for every pipeline."
+    }
+  ],
+  "stillProtected": [
+    "Website product pushes stay in Practice Mode; Phase 2 has no way to publish.",
+    "Website orders, HighLevel order sync and the Clover and QuickBooks books are untouched by this phase.",
+    "Phase 2 has no database changes and no new software packages.",
+    "Products shows MSRP only; cost, margin and supplier details are never read by the phone app."
+  ],
+  "screens": [
+    {
+      "id": "login",
+      "labelPlainEnglish": "Sign in with a 6-digit email code",
+      "captionPlainEnglish": "The first screen. Staff type their work email and get a 6-digit code.",
+      "urlPath": "/m/login?next=%2Fm",
+      "signedOut": true
+    },
+    {
+      "id": "login-paused",
+      "labelPlainEnglish": "Sign-in while email codes are switched off",
+      "captionPlainEnglish": "With email codes switched off, the screen explains it in plain English instead of failing.",
+      "urlPath": "/m/login?next=%2Fm",
+      "signedOut": true,
+      "action": "otp-paused"
+    },
+    {
+      "id": "home",
+      "labelPlainEnglish": "Home",
+      "captionPlainEnglish": "Website Sync (Practice Mode), the Inventory Sync badge and quick buttons.",
+      "urlPath": "/m"
+    },
+    {
+      "id": "products",
+      "labelPlainEnglish": "Products",
+      "captionPlainEnglish": "Search box, real furniture sizes, MSRP and photo status (a photo, or 'No photo').",
+      "urlPath": "/m/products"
+    },
+    {
+      "id": "products-search",
+      "labelPlainEnglish": "Products — searching a collection",
+      "captionPlainEnglish": "Searching “Bravada”: each card shows the real furniture size (W × D × H, never the crate size), MSRP and the product photo.",
+      "urlPath": "/m/products?q=Bravada"
+    },
+    {
+      "id": "photo-viewer",
+      "labelPlainEnglish": "Photo viewer (stays inside the app)",
+      "captionPlainEnglish": "Tapping a product photo opens it in a sheet with Close and Share, so the installed app is never left without a Back button.",
+      "urlPath": "/m/products",
+      "action": "open-asset-sheet"
+    },
+    {
+      "id": "apps",
+      "labelPlainEnglish": "Apps",
+      "captionPlainEnglish": "Showroom Dark or Arizona Daylight, inventory sync detail, Open HighLevel and Sign out.",
+      "urlPath": "/m/apps"
+    }
+  ],
+  "partnerDeniedPaths": [
+    "/m",
+    "/m/products",
+    "/m/apps",
+    "/api/m/products"
+  ]
+}

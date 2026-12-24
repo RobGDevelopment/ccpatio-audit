@@ -1,0 +1,130 @@
+{
+  "phaseNumber": "2c",
+  "phaseTitlePlainEnglish": "Two-path staff access, SuperAdmin tool-checkbox invites and People & Tools screen",
+  "executiveSummary": "Phase 2.6 introduces two explicit ways into the CC Patio staff Hub: Path 1 for GoHighLevel-linked staff (inheriting role defaults and remaining subject to HighLevel offboarding) and Path 2 for internal SuperAdmin invites restricted to @ccpatio.com addresses with exact tool checkboxes. It adds one additive database migration (0096, written and not yet applied) with full pre-migration safety so every sign-in flow works identically until 0096 is applied.",
+  "whatWasBuilt": [
+    "Additive migration 0096 (written, not applied) adding feature_grants, provisioned_source, invited_by_staff_id, deactivated_reason and deactivated_at with four CHECK constraints, RLS enabled and zero GRANTs.",
+    "Leaf access module staff-access.ts with core-column projections, one cached limit-0 schema probe resolved before any transaction, asterisk email masking and transactional invite/edit/deactivate/reactivate audit logging.",
+    "Layer 2 tool gates on /m routes with Next.js forbidden() 403 handling, tab-hide markers, fail-closed always-on degradation and a SuperAdmin-only People & Tools screen at /m/apps/team.",
+    "Phase 2.5 polish: removed the duplicate Workspace badge from Home and raised bottom scroll padding so the People & Tools card clears the tab bar by at least 16 px."
+  ],
+  "bugsCaughtAndRepaired": [
+    {
+      "titlePlainEnglish": "Settings file line endings",
+      "whatHappened": "The Next.js settings file used Windows line endings, so the repository's whitespace check flagged the three new lines.",
+      "howRepaired": "Rewrote the file with plain line endings and the same content; the whitespace check is now clean."
+    },
+    {
+      "titlePlainEnglish": "Phase 1 migration-order test",
+      "whatHappened": "The Phase 1 test checked migration 0095's neighbour but not its exact position.",
+      "howRepaired": "It now also pins 0095 at position 97, found by name so later migrations never break it."
+    },
+    {
+      "titlePlainEnglish": "People & Tools partner and outage handling",
+      "whatHappened": "Any non-sign-in failure on People & Tools showed the partner message, and a database hiccup during the SuperAdmin check could show a generic error page.",
+      "howRepaired": "Partners get the CC Patio message first; a database hiccup now shows the calm 'try again shortly' card in the page without signing staff out."
+    },
+    {
+      "titlePlainEnglish": "Products page check order",
+      "whatHappened": "The partner message was the last fallback after the 'no access' page call.",
+      "howRepaired": "The partner check now runs first, then the outage card, then the 'no access' page."
+    },
+    {
+      "titlePlainEnglish": "SuperAdmin re-check on every save button",
+      "whatHappened": "The three People & Tools save buttons relied on the shared helper for the SuperAdmin re-check.",
+      "howRepaired": "Each save button now re-reads the signed-in person's active record and confirms SuperAdmin itself before doing anything."
+    },
+    {
+      "titlePlainEnglish": "Partner and system accounts protected from edits",
+      "whatHappened": "Tool edits and switch-off or switch-back-on did not refuse partner accounts or the system embed account.",
+      "howRepaired": "Those accounts are now refused with no database change, and unlinked accounts outside CC Patio cannot be given tools or switched back on."
+    },
+    {
+      "titlePlainEnglish": "QC report coverage",
+      "whatHappened": "The QC report did not show Apps for a non-SuperAdmin, did not count the Home badge, and did not count the tool boxes or scan the page source for email addresses.",
+      "howRepaired": "Added a non-SuperAdmin Apps screen, an exact badge count, a six-box count, a masked-email count and an email scan of every page's source."
+    }
+  ],
+  "safetySwitches": [
+    {
+      "label": "Tool gate mode",
+      "currentMode": "Practice run (log)",
+      "statusNote": "Default when unset. HighLevel-linked and legacy staff keep all tools while would-deny counts are logged; invited accounts stay exact in both modes."
+    },
+    {
+      "label": "Team Access offboarding",
+      "currentMode": "Practice run (log)",
+      "statusNote": "Default when unset. Lists display names only and makes zero database writes."
+    },
+    {
+      "label": "Phone app master switch",
+      "currentMode": "Off in production",
+      "statusNote": "Turned on only for this local practice run."
+    },
+    {
+      "label": "Email sign-in codes",
+      "currentMode": "Off",
+      "statusNote": "No sign-in code emails can be sent during QA."
+    }
+  ],
+  "stillProtected": [
+    "Website orders, payment webhooks, Clover and QuickBooks books are untouched.",
+    "External partners remain blocked on every /m and /api/m route including /m/apps/team with HTTP 403 and no redirect.",
+    "Migration 0096 is written to disk and journaled at idx 98, NOT applied to live Supabase.",
+    "Zero outbound writes to GoHighLevel, WooCommerce, WordPress, Katana, Clover, QuickBooks or FedEx."
+  ],
+  "screens": [
+    {
+      "id": "home",
+      "labelPlainEnglish": "Home — single Workspace badge in header bar",
+      "captionPlainEnglish": "The duplicate Workspace: CC Patio subtitle below the greeting is removed; the header bar keeps the single badge.",
+      "urlPath": "/m",
+      "expectText": ["Anvil", "Workspace: CC Patio"],
+      "expectTextCount": { "Workspace: CC Patio": 1 }
+    },
+    {
+      "id": "apps-superadmin",
+      "labelPlainEnglish": "Apps — SuperAdmin scrolled to bottom (People & Tools card)",
+      "captionPlainEnglish": "Scrolled to the bottom of Apps as an internal SuperAdmin: the People & Tools card sits cleanly above the tab bar with at least 16 px clearance.",
+      "urlPath": "/m/apps",
+      "scrollToBottom": true,
+      "clearsTabBarPx": 16,
+      "expectText": [
+        "People & Tools",
+        "Manage People & Tools",
+        "Anvil · By GB Industries, LLC · Licensed Workspace: CC Patio"
+      ]
+    },
+    {
+      "id": "apps-non-superadmin",
+      "labelPlainEnglish": "Apps — internal staff who is not a SuperAdmin",
+      "captionPlainEnglish": "The same Apps screen for an internal staff member who is not a SuperAdmin: the People & Tools card is not shown.",
+      "urlPath": "/m/apps",
+      "asNonSuperAdmin": true,
+      "scrollToBottom": true,
+      "expectNoText": ["People & Tools"]
+    },
+    {
+      "id": "team-paused",
+      "labelPlainEnglish": "People & Tools — pre-0096 paused state and masked emails",
+      "captionPlainEnglish": "Before migration 0096 is applied, People & Tools displays the saving-is-paused banner, asterisk-masked emails, six unticked tool boxes in the invite form and disabled save buttons.",
+      "urlPath": "/m/apps/team",
+      "expectText": [
+        "People & Tools",
+        "Database upgrade pending — saving is paused."
+      ],
+      "expectSelectorCount": [
+        { "selector": "section.m-card input[name=\"features\"]", "exact": 6 },
+        { "selector": "section.m-card input[name=\"features\"]:checked", "exact": 0 },
+        { "selector": "[data-m-masked-email]", "min": 1 }
+      ]
+    }
+  ],
+  "partnerDeniedPaths": [
+    "/m",
+    "/m/products",
+    "/m/apps",
+    "/m/apps/team",
+    "/api/m/products"
+  ]
+}

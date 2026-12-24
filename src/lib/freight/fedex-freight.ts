@@ -525,15 +525,32 @@ async function requestToken(
   return { key, token, expiresAtMs: nowMs + lifetimeMs };
 }
 
+/**
+ * Phase 1 F6: `DISABLE_EXTERNAL_OAUTH_REFRESH=1` (local :3105 QA, CI, incident freeze) means no
+ * OAuth token request may leave the process. Exported for tests.
+ */
+export function externalOAuthRefreshDisabled(env: Env = process.env): boolean {
+  return String(env.DISABLE_EXTERNAL_OAUTH_REFRESH ?? "").trim() === "1";
+}
+
 async function getAccessToken(
   config: FedExFreightConfig,
   doFetch: typeof fetch,
   now: () => number,
+  env: Env = process.env,
 ): Promise<string> {
   const key = `${config.authUrl}|${config.clientId}`;
   const nowMs = now();
   if (tokenCache && tokenCache.key === key && tokenCache.expiresAtMs - TOKEN_SKEW_MS > nowMs) {
     return tokenCache.token;
+  }
+  if (externalOAuthRefreshDisabled(env)) {
+    // Fail before any POST to the FedEx auth host; callers already treat NOT_CONFIGURED as
+    // "no LTL quote right now" and fall back.
+    throw new FedExFreightError(
+      "NOT_CONFIGURED",
+      "FedEx Freight sign-in is disabled here (DISABLE_EXTERNAL_OAUTH_REFRESH=1). No token request was sent.",
+    );
   }
   // The auth endpoint is limited to 5 calls per second: concurrent callers share one request.
   if (tokenInFlight && tokenInFlight.key === key) return tokenInFlight.promise;
@@ -1142,7 +1159,7 @@ export async function getFedExFreightRates(
   const ratePath = resolveFedExFreightRatePath(config.environment);
 
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    const token = await getAccessToken(config, doFetch, now);
+    const token = await getAccessToken(config, doFetch, now, deps.env ?? process.env);
     let response: Response;
     try {
       response = await doFetch(`${config.apiBase}${ratePath}`, {

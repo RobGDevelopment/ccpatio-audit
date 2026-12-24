@@ -11,11 +11,14 @@ import {
   type HealResult,
 } from "@/server/katana/variant-webhook";
 import { KATANA_VARIANT_HEAL_EVENT, positiveInt } from "@/server/katana/webhook-events";
-import { KATANA_TENANT_CONCURRENCY } from "@/server/sre/katana-throttle";
+import {
+  KATANA_CATALOG_BG_CONCURRENCY,
+  runWithKatanaCatalogBudget,
+} from "@/server/sre/katana-throttle";
 
 /**
  * `variant.updated` without a SKU in the body. The webhook route makes zero Katana calls,
- * so the live variant is read here, inside the tenant-throttled step.
+ * so the live variant is read here, on the catalog lane (Phase 1 F6) with the 30% budget.
  */
 export const healKatanaVariantSkuFn = inngest.createFunction(
   {
@@ -24,7 +27,7 @@ export const healKatanaVariantSkuFn = inngest.createFunction(
     triggers: [{ event: KATANA_VARIANT_HEAL_EVENT }],
     singleton: { key: "event.data.variantId", mode: "skip" },
     priority: { run: "-50" },
-    concurrency: [{ limit: 1, key: "event.data.variantId" }, KATANA_TENANT_CONCURRENCY],
+    concurrency: [{ limit: 1, key: "event.data.variantId" }, KATANA_CATALOG_BG_CONCURRENCY],
     throttle: { limit: 10, period: "1m" },
     retries: 3,
   },
@@ -42,7 +45,7 @@ export const healKatanaVariantSkuFn = inngest.createFunction(
     }
 
     const sku = await runKatanaStep<string | null>(step, "fetch-katana-variant", () =>
-      loadKatanaVariantSku(variantId),
+      runWithKatanaCatalogBudget(() => loadKatanaVariantSku(variantId)),
     );
     if (!sku) return { ok: true, variantId, healed: false, reason: "missing_sku" };
 

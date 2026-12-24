@@ -108,6 +108,8 @@ import {
 export type WooFieldChoice = "keep_hub" | "accept_woo" | "accept_live" | "custom";
 
 import type { WooHubDiffField } from "@/server/ecommerce/woo-hub-comparison-fields-pure";
+import { readWooSeoMeta } from "@/server/ecommerce/woo-hub-comparison-fields-pure";
+import { wooDimsLookCrated } from "@/server/ecommerce/build-dims";
 export type { WooHubDiffField } from "@/server/ecommerce/woo-hub-comparison-fields-pure";
 export {
   WOO_HUB_COMPARISON_FIELD_SPECS,
@@ -159,6 +161,10 @@ export type WooProductSnapshot = {
   salePrice?: number | null;
   description: string | null;
   shortDescription: string | null;
+  /** Phase 0c: rank_math_title → _ccpatio_seo_title → _yoast_wpseo_title. */
+  seoTitle?: string | null;
+  /** Phase 0c: rank_math_description → _ccpatio_seo_description → _yoast_wpseo_metadesc (never short_description). */
+  seoDescription?: string | null;
   subheaderText?: string | null;
   imageUrl: string | null;
   galleryImageUrls?: string[];
@@ -641,6 +647,14 @@ export function computeWooHubRowDiffs(input: {
       heightIn: woo?.heightIn,
       weightLb: woo?.weightLb,
     });
+  const wooDimsParsed = wooDims ? parseDimensionsSummaryForApply(wooDims) : null;
+  const wooDimsAreCrate = wooDimsLookCrated({
+    globalSku: hub.globalSku,
+    lengthIn: woo?.lengthIn ?? wooDimsParsed?.lengthIn,
+    widthIn: woo?.widthIn ?? wooDimsParsed?.widthIn,
+    overallWidthIn: hub.overallWidthIn,
+    overallDepthIn: hub.overallDepthIn,
+  });
 
   const familyKeyForAddons = websiteFamilyKeyFor({
     globalSku: hub.globalSku,
@@ -832,17 +846,16 @@ export function computeWooHubRowDiffs(input: {
     {
       field: "seo_title",
       hubValue: normText(hub.seoTitle),
-      wooValue: null,
+      wooValue: normText(woo?.seoTitle),
       liveValue: null,
       brandDefault: seoDefaults?.seoTitle ?? null,
     },
     {
       field: "seo_description",
       hubValue: normText(hub.seoDescription),
-      wooValue: woo?.shortDescription
-        ? stripHtml(woo.shortDescription) || null
-        : null,
-      liveValue: normText(live?.shortDescription),
+      // Phase 0c: Rank Math meta description, decoupled from the (empty) short_description.
+      wooValue: normText(woo?.seoDescription),
+      liveValue: null,
       brandDefault: seoDefaults?.seoDescription ?? null,
     },
     {
@@ -973,8 +986,9 @@ export function computeWooHubRowDiffs(input: {
       c.field === "stock_status" ||
       c.field === "acf_meta_summary" ||
       slugGuard.blocked;
+    // Phase 0d: Woo `dimensions` that are crate size (build/SKU + 4) never backfill net build dims.
     const dimsFillEmptyOnly =
-      c.field === "dimensions_summary" && !fillEmptyBackfill;
+      c.field === "dimensions_summary" && (!fillEmptyBackfill || wooDimsAreCrate);
     const canAccept = categoryField
       ? true
       : skuField || informationalOnly || dimsFillEmptyOnly || slugGuard.blocked
@@ -1429,6 +1443,7 @@ function parseWooProductRow(raw: Record<string, unknown>): WooProductSnapshot {
     salePrice: normPrice(raw.sale_price),
     description: normText(raw.description),
     shortDescription: normText(raw.short_description),
+    ...readWooSeoMeta(meta),
     subheaderText: metaStringByKeys(meta, SUBHEADER_META_KEYS),
     imageUrl: normText(imageUrl),
     galleryImageUrls,
@@ -1879,6 +1894,23 @@ export async function applyWooHubFieldChoices(input: {
       case "dimensions_summary": {
         // Fill-empty only (acceptAllowed gated): parse Woo L×W×H / weight into Hub build dims.
         const parsed = parseDimensionsSummaryForApply(String(item.wooValue));
+        // Phase 0d: Woo `dimensions` that equal build/SKU size + 4 are the crate, and the Woo
+        // weight beside them is crate gross. Writing them into net build dims compounds to +8 on
+        // the next freight derive, so the whole dims/weight backfill is refused.
+        if (
+          wooDimsLookCrated({
+            globalSku: input.hub.globalSku,
+            lengthIn: parsed.lengthIn,
+            widthIn: parsed.widthIn,
+            overallWidthIn: input.hub.overallWidthIn,
+            overallDepthIn: input.hub.overallDepthIn,
+          })
+        ) {
+          applied.pop();
+          afterState[item.field] = item.hubBefore;
+          afterState.dimensions_summary_refused = "woo_dims_are_crate_size";
+          break;
+        }
         // R4 P2-1: Record canonical finished_goods_catalog dim columns so Undo reverts primary cleanly.
         if (parsed.lengthIn != null) {
           beforeState.overall_width_in =
@@ -1920,6 +1952,9 @@ export async function applyWooHubFieldChoices(input: {
         beforeState.variations_note =
           "Accepted Woo variation set snapshot; pushSkuToWoo may rebuild Hub→Woo on Keep Hub.";
         afterState.variations_woo = item.wooValue;
+        // Phase 5.1: no Hub column is written for variations, so it is not an applied
+        // field — keep `applied` counts honest (the audit snapshot above still records it).
+        applied.pop();
         break;
       default:
         break;

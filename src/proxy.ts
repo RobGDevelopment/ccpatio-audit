@@ -49,7 +49,11 @@ import {
   isPartnerRestrictedInternalPath,
   isPartnerWoohubToolAccess,
   isPublicUnauthenticatedApiPath,
+  safeMobileNextTarget,
 } from "@/lib/internal-route-guard";
+import { M_COPY } from "@/lib/m/m-copy";
+import { STAFF_TOKEN_HEADER } from "@/server/staff/roles";
+import { STAFF_SESSION_COOKIE, verifyStaffSessionCookie } from "@/server/staff/session-cookie";
 
 const CANONICAL_HUB_ORIGIN = "https://hub.ccpatio.com";
 const CANONICAL_REDIRECT_EXEMPT_PREFIXES = [
@@ -331,6 +335,162 @@ function isCanonicalRedirectExemptPath(pathname: string): boolean {
   );
 }
 
+/* -------------------------------------------------------------------------- */
+/* Phase 2: `/m` phone shell (docs/plans/FINAL_VERIFIED_BUILD_PLAN.md ADR-2.1)  */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Same literal as `STANDALONE_STAFF_SESSION_COOKIE` in `@/server/staff/staff-auth`. That module
+ * imports the DB, so the proxy keeps a copy; a unit test asserts the two stay equal.
+ */
+const MOBILE_STANDALONE_SESSION_COOKIE = "ccpatio_m_session";
+
+const MOBILE_NO_STORE = { "Cache-Control": "no-store" } as const;
+
+function isMobilePath(pathname: string): boolean {
+  return (
+    pathname === "/m" ||
+    pathname.startsWith("/m/") ||
+    pathname === "/api/m" ||
+    pathname.startsWith("/api/m/")
+  );
+}
+
+/** `/m/login` and the generated home-screen icons must load without a session. */
+function isMobilePublicPath(pathname: string): boolean {
+  return pathname === "/m/login" || pathname === "/m/icon" || pathname.startsWith("/m/icon/");
+}
+
+function isMobileAppShellEnabled(env: Record<string, string | undefined> = process.env): boolean {
+  return env.MOBILE_APP_SHELL_ENABLED?.trim() === "1";
+}
+
+function escapeMobileHtml(raw: string): string {
+  return raw.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+/**
+ * Static Partner-Restricted page (403). No request data is interpolated. External partners
+ * (PrimeView included) are never on the staff roster, so they get this page on every `/m`
+ * route instead of a sign-in redirect; it points them back to the desktop Partner Portal.
+ */
+const MOBILE_PARTNER_BLOCKED_HTML = `<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="robots" content="noindex, nofollow" />
+<title>${escapeMobileHtml(M_COPY.partnerBlockedTitle)}</title>
+<style>
+body{margin:0;min-height:100dvh;display:flex;align-items:center;justify-content:center;background:#0c0e12;color:#f5f7fa;font:16px/1.5 -apple-system,"Segoe UI",Roboto,sans-serif;padding:24px;box-sizing:border-box}
+main{max-width:420px;text-align:center}h1{font-size:22px;margin:0 0 12px}p{color:#c0c7d4;margin:0 0 20px}
+a{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:0 20px;border-radius:12px;background:#e5a93c;color:#0c0e12;font-weight:700;text-decoration:none}
+</style></head>
+<body><main><h1>${escapeMobileHtml(M_COPY.partnerBlockedTitle)}</h1>
+<p>${escapeMobileHtml(M_COPY.partnerBlockedBody)}</p>
+<a href="/m/login">${escapeMobileHtml(M_COPY.partnerBlockedSwitchAccount)}</a></main></body></html>`;
+
+function mobileNoIndex(response: NextResponse): NextResponse {
+  response.headers.set("X-Robots-Tag", "noindex, nofollow");
+  return response;
+}
+
+/** Phone shell is never framed (it is a first-party home-screen app, not a GHL embed). */
+function mobileFramePolicy(response: NextResponse): NextResponse {
+  response.headers.set("Content-Security-Policy", "frame-ancestors 'none'");
+  response.headers.set("X-Frame-Options", "DENY");
+  return mobileNoIndex(response);
+}
+
+/** Header first, then the first-party cookie, then the CHIPS cookie; an invalid one never blocks the next. */
+function mobileTokenCandidates(request: NextRequest): string[] {
+  const out: string[] = [];
+  for (const raw of [
+    request.headers.get(STAFF_TOKEN_HEADER),
+    request.cookies.get(MOBILE_STANDALONE_SESSION_COOKIE)?.value,
+    request.cookies.get(STAFF_SESSION_COOKIE)?.value,
+  ]) {
+    const clean = raw?.trim();
+    if (clean && !out.includes(clean)) out.push(clean);
+  }
+  return out;
+}
+
+function mobilePartnerRestricted(isApi: boolean): NextResponse {
+  if (isApi) {
+    return NextResponse.json(
+      { ok: false, error: "partner_isolated", message: M_COPY.partnerBlockedBody },
+      { status: 403, headers: MOBILE_NO_STORE },
+    );
+  }
+  return mobileFramePolicy(
+    new NextResponse(MOBILE_PARTNER_BLOCKED_HTML, {
+      status: 403,
+      headers: { "Content-Type": "text/html; charset=utf-8", ...MOBILE_NO_STORE },
+    }),
+  );
+}
+
+/**
+ * True when the request carries a verified external-partner identity that is NOT a staff
+ * token: a GHL embed / Partner Portal session (`x-ccpatio-embed-token` header or cookie) whose
+ * identity is an external partner. HMAC-only, no DB. (E2E god-mode cookies only ever verify for
+ * @ccpatio.com emails, so they cannot carry a partner.)
+ */
+async function hasVerifiedPartnerSession(request: NextRequest): Promise<boolean> {
+  const embedToken = embedTokenFromRequest(request);
+  if (embedToken) {
+    const embed = await verifyEmbedSessionToken(embedToken, getEmbedSessionVerifySecrets());
+    if (embed && isPartnerPrincipalForInternalRoutes({ email: embed.email, ghl_role: embed.role })) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Layer 1 for `/m` and `/api/m`: kill switch, then HMAC + expiry checks (no DB).
+ * Every external partner gets a deterministic 403 (never a sign-in redirect, never a loop):
+ * a partner staff token, or no staff token plus a verified partner embed session.
+ * Layer 2 (`requireMobileStaff`) repeats the partner check and re-checks the roster.
+ */
+async function handleMobileRequest(request: NextRequest, pathname: string): Promise<NextResponse> {
+  const isApi = pathname === "/api/m" || pathname.startsWith("/api/m/");
+  if (!isMobileAppShellEnabled()) {
+    return isApi
+      ? NextResponse.json({ ok: false, error: "mobile_disabled" }, { status: 503, headers: MOBILE_NO_STORE })
+      : mobileNoIndex(new NextResponse(null, { status: 404, headers: MOBILE_NO_STORE }));
+  }
+  const pass = () => continueWithRequest(requestHeadersFor(request, pathname, null));
+  if (isMobilePublicPath(pathname)) {
+    return pathname.startsWith("/m/icon") ? pass() : mobileFramePolicy(pass());
+  }
+
+  let claims: Awaited<ReturnType<typeof verifyStaffSessionCookie>> = null;
+  for (const token of mobileTokenCandidates(request)) {
+    claims = await verifyStaffSessionCookie(token);
+    if (claims) break;
+  }
+  if (claims && isPartnerPrincipalForInternalRoutes({ email: claims.email })) {
+    return mobilePartnerRestricted(isApi);
+  }
+  if (!claims) {
+    if (await hasVerifiedPartnerSession(request)) return mobilePartnerRestricted(isApi);
+    if (isApi) {
+      return NextResponse.json({ ok: false, error: "unauthenticated" }, { status: 401, headers: MOBILE_NO_STORE });
+    }
+    const login = new URL("/m/login", request.url);
+    login.search = "";
+    login.searchParams.set("next", safeMobileNextTarget(`${pathname}${request.nextUrl.search}`));
+    return mobileFramePolicy(NextResponse.redirect(login, 307));
+  }
+
+  const response = pass();
+  if (isApi) {
+    response.headers.set("Cache-Control", "no-store");
+    return mobileNoIndex(response);
+  }
+  return mobileFramePolicy(response);
+}
+
 function maybeRedirectVercelAppToCanonicalHub(
   request: NextRequest,
 ): NextResponse | null {
@@ -386,6 +546,10 @@ export async function proxy(request: NextRequest) {
       pathname,
       request,
     );
+  }
+
+  if (isMobilePath(pathname)) {
+    return handleMobileRequest(request, pathname);
   }
 
   if (PUBLIC_PATHS.has(pathname) || isPublicUnauthenticatedApiPath(pathname)) {

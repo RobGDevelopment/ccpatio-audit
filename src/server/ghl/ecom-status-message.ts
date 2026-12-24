@@ -2,7 +2,8 @@
  * Packet ghl-ecom-7 — Live Orders status SMS/Email via GHL.
  *
  * Hub never owns Twilio. Prefer Conversations when a conversation/contact is
- * scoped; otherwise Contact note + workflow custom field. Mutating calls are
+ * scoped; otherwise Contact note + the Opportunity status custom field (Phase 1:
+ * the field is model=opportunity, gated by GHL_ECOM_STATUS_ROUTING). Mutating calls are
  * gated by `GHL_ECOM_SYNC_MODE` (fail-closed to log). Never overwrite
  * Contact assignedTo / source / tags.
  */
@@ -31,6 +32,16 @@ import {
   getGhlEcomSyncMode,
   type GhlEcomSyncMode,
 } from "@/server/pipeline/ghl-ecom-sync-mode";
+import { records } from "@/server/ghl/parse";
+import {
+  findExistingEcomOpportunity,
+  opportunityStatusFieldUnchanged,
+  parseOpportunity,
+  planEcomStatusMessageField,
+  readGhlOpportunityCustomFieldValue,
+  withGhlRateLimitPause,
+  type GhlOpportunityRecord,
+} from "@/server/ghl/ecom-order-upsert";
 
 /** Workflow custom field for latest status blob (env checklist in Packet 8). */
 export const GHL_ECOM_CF_STATUS_MESSAGE_ENV = "GHL_ECOM_CF_STATUS_MESSAGE" as const;
@@ -134,6 +145,13 @@ export type StatusMessageHttp = {
 export type SendEcomStatusMessageInput = {
   wooOrderId: string;
   contactId: string;
+  /** E-Commerce Opportunity (mirror `ghl_opportunity_id`): target of the status custom field. */
+  opportunityId?: string | null;
+  /**
+   * Server-trusted contact (mirror `ghl_contact_id`) that scopes the null-mirror Opportunity
+   * search. Never the request body's contactId. Null/empty → `no_opportunity` with zero lookups.
+   */
+  opportunityLookupContactId?: string | null;
   conversationId?: string | null;
   channel?: StatusMessageChannel;
   ecommerceStage: string;
@@ -157,6 +175,8 @@ export type SendEcomStatusMessageResult = {
   conversationMessageId?: string | null;
   notePosted: boolean;
   customFieldUpdated: boolean;
+  /** Why the Opportunity status field was not written (null when written or not attempted). */
+  customFieldSkipReason?: StatusCustomFieldSkipReason | null;
 };
 
 function statusMessageFieldId(
@@ -217,22 +237,35 @@ async function postContactNote(
 }
 
 /**
- * Update ONLY the status-message custom field. Refuses ownership keys.
+ * Update ONLY the status-message custom field on the E-Commerce OPPORTUNITY. Refuses ownership keys.
+ *
+ * Read-only GHL check (2026-12-23, `GET /locations/{id}/customFields?model=all`):
+ * `hzzyfjRFmLvuna74Smwe` "Ecom Status Message" is `model: "opportunity"`
+ * (`opportunity.ecom_status_message`). The old `PUT /contacts/{id}` sent an Opportunity field id to
+ * a Contact, which GHL does not store. `field_value` stays (pinned Version 2021-07-28).
  */
 async function putStatusCustomField(
   http: StatusMessageHttp,
-  contactId: string,
-  fieldId: string,
-  value: string,
+  opportunityId: string,
+  field: { id: string; field_value: string },
 ): Promise<GhlResult> {
-  const id = contactId.trim();
-  if (!id) return { ok: false, error: "Contact id is required." };
-  // Defense: never send assignedTo / source / tags on this PUT.
-  const patch = {
-    customFields: [{ id: fieldId, field_value: value }],
-  };
-  return http.put(`/contacts/${encodeURIComponent(id)}`, patch);
+  const id = opportunityId.trim();
+  if (!id) return { ok: false, error: "Opportunity id is required." };
+  // Defense: never send assignedTo / source / tags / stage on this PUT.
+  const patch = { customFields: [field] };
+  return http.put(`/opportunities/${encodeURIComponent(id)}`, patch);
 }
+
+export type StatusCustomFieldSkipReason =
+  | "routing_log"
+  | "field_unset"
+  | "no_message"
+  | "no_opportunity"
+  | "unchanged"
+  /** Opportunity search / GET failed after the note was delivered (logged, never thrown). */
+  | "lookup_failed"
+  /** PUT /opportunities/{id} failed after the note was delivered (logged, never thrown). */
+  | "write_failed";
 
 export type SendEcomStatusMessageDeps = {
   http?: StatusMessageHttp;
@@ -240,7 +273,85 @@ export type SendEcomStatusMessageDeps = {
   env?: Record<string, string | undefined>;
   /** Injectable location id (defaults to `readGhlConfig().locationId`). */
   locationId?: string | null;
+  /** Injectable sleep for the X-RateLimit-Remaining <= 3 pause (tests stay instant). */
+  sleep?: (ms: number) => Promise<void>;
+  /** Known Opportunity status text, when the caller already loaded the Opportunity. */
+  currentStatusText?: string | null;
+  /** Test hook: override the composed status blob (production uses `composeEcomStatusMessage`). */
+  compose?: (input: ComposeStatusMessageInput) => ComposedStatusMessage;
 };
+
+function resolveLocationId(
+  deps: SendEcomStatusMessageDeps,
+): string | null {
+  const injected = deps.locationId?.trim() ?? "";
+  if (injected) return injected;
+  const config = readGhlConfig();
+  if ("error" in config) return null;
+  return config.locationId;
+}
+
+function unwrapOpportunityBody(body: unknown): GhlOpportunityRecord | null {
+  const root = asGhlRecord(body);
+  const nested = asGhlRecord(root?.opportunity) ?? root;
+  return nested ? parseOpportunity(nested) : null;
+}
+
+async function searchContactOpportunities(
+  http: StatusMessageHttp,
+  locationId: string,
+  contactId: string,
+  openOnly: boolean,
+): Promise<GhlOpportunityRecord[]> {
+  const status = openOnly ? "&status=open" : "";
+  const path =
+    `/opportunities/search?location_id=${encodeURIComponent(locationId)}` +
+    `&contact_id=${encodeURIComponent(contactId)}&limit=50${status}`;
+  const res = await http.get(path);
+  if (!res.ok) throw new Error(res.error);
+  return records(res.body, "opportunities")
+    .map(parseOpportunity)
+    .filter((o): o is GhlOpportunityRecord => o !== null);
+}
+
+/**
+ * Live-routing fallback when the order mirror has no `ghl_opportunity_id`.
+ * Uses the shared exact `WOO-#` boundary matcher (`WOO-#123` never matches `WOO-#1234`).
+ */
+async function resolveOpportunityByExactWooToken(input: {
+  http: StatusMessageHttp;
+  contactId: string;
+  wooOrderId: string;
+  locationId: string;
+  pipelineId: string;
+}): Promise<GhlOpportunityRecord | null> {
+  const open = await searchContactOpportunities(
+    input.http,
+    input.locationId,
+    input.contactId,
+    true,
+  );
+  const openHit = findExistingEcomOpportunity(open, input.pipelineId, input.wooOrderId);
+  if (openHit) return openHit;
+  const all = await searchContactOpportunities(
+    input.http,
+    input.locationId,
+    input.contactId,
+    false,
+  );
+  return findExistingEcomOpportunity(all, input.pipelineId, input.wooOrderId);
+}
+
+async function loadOpportunityById(
+  http: StatusMessageHttp,
+  opportunityId: string,
+): Promise<GhlOpportunityRecord | null> {
+  const id = opportunityId.trim();
+  if (!id) return null;
+  const res = await http.get(`/opportunities/${encodeURIComponent(id)}`);
+  if (!res?.ok) return null;
+  return unwrapOpportunityBody(res.body);
+}
 
 /**
  * Compose + deliver status update. Log mode returns dry-run plan with zero GHL writes.
@@ -260,9 +371,12 @@ export async function sendEcomStatusMessage(
   const mode = (deps.getMode ?? getGhlEcomSyncMode)();
   const mutate = canMutateGhlEcom(mode);
   const env = deps.env ?? process.env;
-  const http = deps.http ?? { get: ghlGet, post: ghlPost, put: ghlPut };
+  const http = withGhlRateLimitPause(
+    deps.http ?? { get: ghlGet, post: ghlPost, put: ghlPut },
+    deps.sleep,
+  );
 
-  const composed = composeEcomStatusMessage({
+  const composed = (deps.compose ?? composeEcomStatusMessage)({
     wooOrderId: input.wooOrderId,
     ecommerceStage: input.ecommerceStage,
     fulfillmentMode: input.fulfillmentMode,
@@ -304,6 +418,7 @@ export async function sendEcomStatusMessage(
   let conversationMessageId: string | null = null;
   let notePosted = false;
   let customFieldUpdated = false;
+  let customFieldSkipReason: StatusCustomFieldSkipReason | null = null;
   let effectiveRoute = routePlan.route;
   let effectiveReason = routePlan.reason;
 
@@ -345,13 +460,86 @@ export async function sendEcomStatusMessage(
     }
     notePosted = true;
 
-    const fieldId = statusMessageFieldId(env);
-    if (fieldId) {
-      const cf = await putStatusCustomField(http, contactId, fieldId, composed.plainText);
-      if (!cf.ok) {
-        throw new Error(cf.error);
+    // Opportunity field, behind the same GHL_ECOM_STATUS_ROUTING sub-flag (default log) as the
+    // paid-order upsert, so both writers of this field flip together. routing_log returns first:
+    // no extra GHL lookup, and never a PUT /contacts/{id} custom-field write.
+    const plan = planEcomStatusMessageField({ env, message: composed.plainText });
+    if (!plan.write) {
+      customFieldSkipReason = plan.reason;
+      logStructured("info", "ghl-ecom-status-message-cf-skipped", {
+        wooOrderId: input.wooOrderId,
+        model: "opportunity",
+        reason: customFieldSkipReason,
+        fieldConfigured: Boolean(statusMessageFieldId(env)),
+      });
+    } else {
+      // Fault isolation: the note above is already delivered. A failed Opportunity lookup or PUT
+      // is logged and reported as a skip reason, never thrown (a 500 here would invite a staff
+      // retry that posts a duplicate customer note).
+      let opportunityId = String(input.opportunityId ?? "").trim();
+      let stage: "lookup" | "write" = "lookup";
+      try {
+        let loaded: GhlOpportunityRecord | null = null;
+        const knownStatus = deps.currentStatusText;
+        if (!opportunityId) {
+          const lookupContactId = String(input.opportunityLookupContactId ?? "").trim();
+          const locationId = lookupContactId ? resolveLocationId(deps) : null;
+          if (lookupContactId && locationId) {
+            loaded = await resolveOpportunityByExactWooToken({
+              http,
+              contactId: lookupContactId,
+              wooOrderId: String(input.wooOrderId ?? "").trim(),
+              locationId,
+              pipelineId: env.GHL_ECOM_PIPELINE_ID?.trim() ?? "",
+            });
+            opportunityId = loaded?.id ?? "";
+          }
+        } else if (knownStatus == null) {
+          loaded = await loadOpportunityById(http, opportunityId);
+        }
+        if (!opportunityId) {
+          customFieldSkipReason = "no_opportunity";
+          logStructured("info", "ghl-ecom-status-message-cf-skipped", {
+            wooOrderId: input.wooOrderId,
+            model: "opportunity",
+            reason: customFieldSkipReason,
+            fieldConfigured: Boolean(statusMessageFieldId(env)),
+          });
+        } else {
+          const current =
+            knownStatus != null
+              ? knownStatus
+              : loaded
+                ? readGhlOpportunityCustomFieldValue(loaded, plan.field.id)
+                : null;
+          if (opportunityStatusFieldUnchanged(current, plan.field.field_value)) {
+            customFieldSkipReason = "unchanged";
+            logStructured("info", "ghl-ecom-status-message-cf-skipped", {
+              wooOrderId: input.wooOrderId,
+              model: "opportunity",
+              reason: customFieldSkipReason,
+              fieldConfigured: true,
+            });
+          } else {
+            stage = "write";
+            const cf = await putStatusCustomField(http, opportunityId, plan.field);
+            if (!cf.ok) {
+              throw new Error(cf.error);
+            }
+            customFieldUpdated = true;
+          }
+        }
+      } catch (error: unknown) {
+        customFieldUpdated = false;
+        customFieldSkipReason = stage === "write" ? "write_failed" : "lookup_failed";
+        logStructured("warn", "ghl-ecom-status-message-cf-failed", {
+          wooOrderId: input.wooOrderId,
+          opportunityId: opportunityId || null,
+          model: "opportunity",
+          reason: customFieldSkipReason,
+          error: error instanceof Error ? error.message : String(error),
+        });
       }
-      customFieldUpdated = true;
     }
   }
 
@@ -362,6 +550,7 @@ export async function sendEcomStatusMessage(
     routeReason: effectiveReason,
     notePosted,
     customFieldUpdated,
+    customFieldSkipReason,
     conversationMessageId,
     ghlUserId: input.ghlUserId ?? null,
     ghlUserEmail: input.ghlUserEmail ?? null,
@@ -377,6 +566,7 @@ export async function sendEcomStatusMessage(
     conversationMessageId,
     notePosted,
     customFieldUpdated,
+    customFieldSkipReason,
   };
 }
 

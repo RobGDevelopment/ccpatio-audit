@@ -4,6 +4,7 @@
  * APF target groups, and staging-guard messaging.
  */
 
+import { assertCatalogWriteAllowed } from "@/server/catalog/publish-guard";
 import { storefrontTitlePreserveAcronyms } from "@/server/ecommerce/executive-stack-health";
 import { isFreestandingNonSectionalProduct } from "@/server/ecommerce/katana-ssot-bridge";
 import {
@@ -255,6 +256,20 @@ export function mediaBadge(input: {
   return "WP Gallery Preserved";
 }
 
+/**
+ * Phase 5.1: Master Catalog "High-Res Media" pill, keyed on the actual
+ * `mediaBadge()` outputs. Hub photos (`"Hub Media"`) and `.glb` models turn the
+ * pill green; only the preserved legacy WP gallery stays amber.
+ */
+export function mediaReadinessPill(media: MediaBadge | string): {
+  ready: boolean;
+  label: string;
+} {
+  if (media === ".glb") return { ready: true, label: "Hi-Res ✓ · 3D" };
+  if (media === "Hub Media") return { ready: true, label: "Hi-Res ✓" };
+  return { ready: false, label: "Legacy/No High-Res · + Upload" };
+}
+
 export function downstreamMutationsEnabled(): boolean {
   return (process.env.DOWNSTREAM_MUTATIONS ?? "false").trim().toLowerCase() === "true";
 }
@@ -265,32 +280,35 @@ export function wooLedgerMode(): string {
 
 export type StagingPushGuardrail = {
   liveWrite: boolean;
+  /** Phase 0a: catalog publish mode ("live" | "practice"), never the order-ledger mode. */
   mode: string;
   label: string;
   catalogPushAuthorized: boolean;
 };
 
 /**
- * Staging push guardrail copy — never flips env flags.
- * When DOWNSTREAM_MUTATIONS=false, callers must run a verified non-mutating simulation
- * UNLESS confirmLiveCatalogPush is explicitly authorized (storefront catalog only —
- * Katana/QBO/Clover financial mutations remain held).
+ * Staging push guardrail copy (the catalog "Live / Practice" pill) — never flips env flags.
+ *
+ * Phase 0a: decoupled from the ORDER ledger (DOWNSTREAM_MUTATIONS / WOO_LEDGER_MODE /
+ * getLedgerMode("woo")). Catalog writes follow `assertCatalogWriteAllowed()` only:
+ * CATALOG_PUBLISH_MODE=live AND WOO_CATALOG_PUBLISH_MODE=live AND QA_EGRESS_BLOCK≠1.
+ * `confirmLiveCatalogPush` is the operator's per-push confirmation; it can never unlock a
+ * Practice-mode catalog on its own.
  */
 export function stagingPushGuardrailMessage(opts?: {
   confirmLiveCatalogPush?: boolean;
 }): StagingPushGuardrail {
-  const envLive = downstreamMutationsEnabled() && wooLedgerMode() === "live";
+  const lock = assertCatalogWriteAllowed();
   const catalogPushAuthorized = opts?.confirmLiveCatalogPush === true;
-  const live = envLive || catalogPushAuthorized;
   return {
-    liveWrite: live,
-    mode: wooLedgerMode(),
+    liveWrite: lock.allowed,
+    mode: lock.mode,
     catalogPushAuthorized,
-    label: envLive
-      ? "LIVE write enabled (DOWNSTREAM_MUTATIONS=true, WOO_LEDGER_MODE=live)"
-      : catalogPushAuthorized
-        ? "Authorized storefront catalog push (ERP DOWNSTREAM_MUTATIONS remains false — QBO/Katana/Clover order locks intact)"
-        : "Verified non-mutating staging simulation (DOWNSTREAM_MUTATIONS=false or WOO_LEDGER_MODE≠live)",
+    label: lock.allowed
+      ? catalogPushAuthorized
+        ? "Authorized storefront catalog push (catalog publish switches live; ERP order ledgers untouched — QBO/Katana/Clover order locks intact)"
+        : "LIVE website publishing enabled (CATALOG_PUBLISH_MODE=live, WOO_CATALOG_PUBLISH_MODE=live)"
+      : "Practice mode — verified non-mutating staging simulation (website publishing locked; nothing is sent to WooCommerce)",
   };
 }
 

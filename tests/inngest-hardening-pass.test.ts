@@ -30,7 +30,7 @@ import {
   hasLocalVariantMapping,
   shouldEnqueueKatanaVariantHeal,
 } from "@/server/katana/variant-heal-prefilter";
-import { KATANA_TENANT_CONCURRENCY } from "@/server/sre/katana-throttle";
+import { KATANA_CATALOG_BG_CONCURRENCY } from "@/server/sre/katana-throttle";
 
 const ROOT = process.cwd();
 
@@ -181,7 +181,7 @@ describe("Task 2 — Variant heal Postgres pre-filter, windowed dedupe, singleto
     expect(formatVariantHealWindowBucket(tNext)).not.toBe(formatVariantHealWindowBucket(t0));
   });
 
-  it("configures singleton, priority -50, throttle, and KATANA_TENANT_CONCURRENCY on heal-katana-variant-sku & katana-catalog-reconcile", () => {
+  it("configures singleton, priority -50, throttle, and the catalog lane on heal-katana-variant-sku & katana-catalog-reconcile", () => {
     const healOpts = optsOf(healKatanaVariantSkuFn);
     expect(healOpts.id).toBe("heal-katana-variant-sku");
     expect(healOpts.singleton).toEqual({ key: "event.data.variantId", mode: "skip" });
@@ -189,7 +189,7 @@ describe("Task 2 — Variant heal Postgres pre-filter, windowed dedupe, singleto
     expect(healOpts.throttle).toEqual({ limit: 10, period: "1m" });
     expect(healOpts.concurrency).toEqual([
       { limit: 1, key: "event.data.variantId" },
-      KATANA_TENANT_CONCURRENCY,
+      KATANA_CATALOG_BG_CONCURRENCY,
     ]);
 
     const recOpts = optsOf(katanaCatalogReconcile);

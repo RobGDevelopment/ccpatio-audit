@@ -1982,9 +1982,22 @@ export const cad_bom_lines = pgTable(
 
 export type CadBomLineRow = typeof cad_bom_lines.$inferSelect;
 
+/** Where a customer document object lives (0097 CHECK `ecommerce_customer_documents_storage_bucket_chk`). */
+export type CustomerDocumentStorageBucket = "product-documents" | "product-specs";
+
 /**
  * Shared customer-facing product documents (PDFs) — mounting specs, FAQs/install, care guides.
  * Many-to-many with products via ecommerce_customer_document_products; optional tag/category scopes.
+ *
+ * ONE model for the table (0071 columns + the Phase 4 / 0097 Docs Center columns), so
+ * `db:drift:live` and every introspection tool see a single definition.
+ *
+ * Pre-0097 safety (ADR-2c.3, §4.5 r3): Drizzle names EVERY modelled column in a bare `select()`,
+ * a bare `.returning()` and every insert. Legacy callers therefore read through
+ * `CUSTOMER_DOC_CORE_COLUMNS` (the 14 columns of 0071) and insert through the core-column path in
+ * `src/server/docs/unified-docs-service.ts`; only Phase 4 code names a 0097 column, and only after
+ * the cached `LIMIT 0` probe reports the columns exist. `is_published` keeps its default of true;
+ * `/m` drafts insert `false` explicitly (ADR-4.1).
  */
 export const ecommerce_customer_documents = pgTable(
   "ecommerce_customer_documents",
@@ -2009,15 +2022,60 @@ export const ecommerce_customer_documents = pgTable(
     created_by: text("created_by"),
     created_at: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
     updated_at: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    // 0097 (Phase 4): Docs Center slugs, versions, collection scope, storage bucket.
+    slug: text("slug"),
+    version_number: integer("version_number").notNull().default(1),
+    supersedes_doc_id: uuid("supersedes_doc_id").references(
+      (): AnyPgColumn => ecommerce_customer_documents.id,
+    ),
+    collection_label: text("collection_label"),
+    storage_bucket: text("storage_bucket")
+      .$type<CustomerDocumentStorageBucket>()
+      .notNull()
+      .default("product-documents"),
   },
   (table) => [
     index("ecommerce_customer_documents_type_idx").on(table.document_type),
     index("ecommerce_customer_documents_published_idx").on(table.is_published),
     index("ecommerce_customer_documents_sort_idx").on(table.sort_order),
+    uniqueIndex("ecommerce_customer_documents_slug_uidx")
+      .on(sql`lower(${table.slug})`)
+      .where(sql`${table.slug} is not null`),
+    check(
+      "ecommerce_customer_documents_storage_bucket_chk",
+      sql`${table.storage_bucket} in ('product-documents', 'product-specs')`,
+    ),
   ],
 );
 
 export type EcommerceCustomerDocumentRow = typeof ecommerce_customer_documents.$inferSelect;
+
+/**
+ * The 14 columns of 0071: the ONLY projection legacy (pre-0097-safe) callers may select or return.
+ * Never use a bare `select()` / `.returning()` on `ecommerce_customer_documents`.
+ */
+export const CUSTOMER_DOC_CORE_COLUMNS = {
+  id: ecommerce_customer_documents.id,
+  title: ecommerce_customer_documents.title,
+  document_type: ecommerce_customer_documents.document_type,
+  storage_path: ecommerce_customer_documents.storage_path,
+  original_filename: ecommerce_customer_documents.original_filename,
+  content_type: ecommerce_customer_documents.content_type,
+  byte_size: ecommerce_customer_documents.byte_size,
+  sort_order: ecommerce_customer_documents.sort_order,
+  is_published: ecommerce_customer_documents.is_published,
+  applicable_tags: ecommerce_customer_documents.applicable_tags,
+  applicable_categories: ecommerce_customer_documents.applicable_categories,
+  created_by: ecommerce_customer_documents.created_by,
+  created_at: ecommerce_customer_documents.created_at,
+  updated_at: ecommerce_customer_documents.updated_at,
+};
+
+/** A customer document row read through `CUSTOMER_DOC_CORE_COLUMNS` (0071 columns only). */
+export type EcommerceCustomerDocumentCoreRow = Pick<
+  EcommerceCustomerDocumentRow,
+  keyof typeof CUSTOMER_DOC_CORE_COLUMNS
+>;
 
 export const ecommerce_customer_document_products = pgTable(
   "ecommerce_customer_document_products",
@@ -2037,6 +2095,28 @@ export const ecommerce_customer_document_products = pgTable(
     index("ecommerce_customer_document_products_sku_idx").on(table.global_sku),
   ],
 );
+
+/** 0097 (Phase 4): SKUs excluded from a collection-scoped customer document. */
+export const collection_document_exclusions = pgTable(
+  "collection_document_exclusions",
+  {
+    doc_id: uuid("doc_id")
+      .notNull()
+      .references(() => ecommerce_customer_documents.id, { onDelete: "cascade" }),
+    global_sku: text("global_sku")
+      .notNull()
+      .references(() => sku_mappings.global_sku, {
+        onUpdate: "cascade",
+        onDelete: "cascade",
+      }),
+    excluded_by_staff_id: uuid("excluded_by_staff_id").references(
+      (): AnyPgColumn => hub_staff_members.id,
+    ),
+    reason: text("reason"),
+    created_at: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.doc_id, table.global_sku] })],
+).enableRLS();
 
 export type EcommerceCustomerDocumentProductRow =
   typeof ecommerce_customer_document_products.$inferSelect;
@@ -2857,6 +2937,26 @@ export const showroom_stock_photos = pgTable("showroom_stock_photos", {
 }).enableRLS();
 
 /**
+ * Phase 0b (migration 0094): GPS-safe Hub master SHA-256 → WordPress attachment id per Woo
+ * site, so re-pushes send `{ id }` instead of sideloading a duplicate. Self-heals on
+ * `woocommerce_product_invalid_image_id` (row deleted, retried once with `{ src }`).
+ */
+export const woo_media_attachment_map = pgTable(
+  "woo_media_attachment_map",
+  {
+    woo_site_host: text("woo_site_host").notNull(),
+    source_sha256: text("source_sha256").notNull(),
+    wp_attachment_id: integer("wp_attachment_id").notNull(),
+    woo_web_path: text("woo_web_path").notNull(),
+    created_at: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updated_at: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.woo_site_host, t.source_sha256] })],
+).enableRLS();
+
+export type WooMediaAttachmentMapRow = typeof woo_media_attachment_map.$inferSelect;
+
+/**
  * Hub-backed Katana inventory snapshot for GHL Current Inventory (`/embed/showroom`).
  * SSR + GET /api/katana/showroom-inventory read these rows only (never live Katana HTTP).
  * Refreshed by seed script, POST sync, and Katana inventory/variant webhooks.
@@ -2967,6 +3067,19 @@ export type EcommerceOrderMirrorInsert = typeof ecommerce_order_mirrors.$inferIn
  * ------------------------------------------------------------------------- */
 
 export type HubStaffRole = "exec_admin" | "cad_studio" | "showroom_cs";
+export type HubFeatureKey =
+  | "products"
+  | "capture"
+  | "docs"
+  | "review"
+  | "orders_delivery"
+  | "feeds_sentinel";
+export type HubStaffProvisionedSource =
+  | "legacy"
+  | "bootstrap"
+  | "ghl_sync"
+  | "superadmin_invite";
+export type HubStaffDeactivatedReason = "ghl_offboarded" | "superadmin_disabled";
 export type HubStaffOtpChannel = "Email" | "SMS" | "AdminPasskey";
 export type SentinelScanStatus = "running" | "ok" | "failed";
 export type SentinelIssueSeverity = "info" | "warn" | "block";
@@ -2984,6 +3097,17 @@ export const hub_staff_members = pgTable(
     is_active: boolean("is_active").notNull().default(true),
     created_at: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
     updated_at: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    // 0096 (Phase 2.6): two-path access & SuperAdmin feature-checkbox invites.
+    feature_grants: text("feature_grants").array().$type<HubFeatureKey[]>(),
+    provisioned_source: text("provisioned_source")
+      .$type<HubStaffProvisionedSource>()
+      .notNull()
+      .default("legacy"),
+    invited_by_staff_id: uuid("invited_by_staff_id").references(
+      (): AnyPgColumn => hub_staff_members.id,
+    ),
+    deactivated_reason: text("deactivated_reason").$type<HubStaffDeactivatedReason>(),
+    deactivated_at: timestamp("deactivated_at", { withTimezone: true }),
   },
   (table) => [
     uniqueIndex("hub_staff_members_email_uidx").on(sql`lower(${table.email})`),
@@ -2991,6 +3115,22 @@ export const hub_staff_members = pgTable(
       .on(table.ghl_user_id)
       .where(sql`${table.ghl_user_id} is not null`),
     index("hub_staff_members_active_role_idx").on(table.is_active, table.role),
+    check(
+      "hub_staff_members_feature_grants_chk",
+      sql`${table.feature_grants} is null or ${table.feature_grants} <@ array['products', 'capture', 'docs', 'review', 'orders_delivery', 'feeds_sentinel']::text[]`,
+    ),
+    check(
+      "hub_staff_members_provisioned_source_chk",
+      sql`${table.provisioned_source} in ('legacy', 'bootstrap', 'ghl_sync', 'superadmin_invite')`,
+    ),
+    check(
+      "hub_staff_members_deactivated_reason_chk",
+      sql`${table.deactivated_reason} is null or ${table.deactivated_reason} in ('ghl_offboarded', 'superadmin_disabled')`,
+    ),
+    check(
+      "hub_staff_members_invite_shape_chk",
+      sql`${table.provisioned_source} <> 'superadmin_invite' or (${table.feature_grants} is not null and cardinality(${table.feature_grants}) > 0 and ${table.invited_by_staff_id} is not null and right(lower(${table.email}), 12) = '@ccpatio.com')`,
+    ),
   ],
 ).enableRLS();
 
@@ -3010,14 +3150,33 @@ export const hub_staff_otp_challenges = pgTable(
     attempts: integer("attempts").notNull().default(0),
     consumed_at: timestamp("consumed_at", { withTimezone: true }),
     created_at: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    // 0095 (Phase 1): standalone e-mail OTP. `sha256` = legacy GHL-embed flow; `hkdf-hmac-sha256`
+    // = keyed digest of `email:code` (a leaked row cannot be brute-forced offline).
+    code_digest_alg: text("code_digest_alg")
+      .$type<HubStaffOtpDigestAlg>()
+      .notNull()
+      .default("sha256"),
+    request_ip_hmac: text("request_ip_hmac"),
+    delivery_provider: text("delivery_provider").$type<"resend" | "ghl">(),
   },
   (table) => [
     index("hub_staff_otp_challenges_staff_id_idx").on(table.staff_id, table.created_at),
     index("hub_staff_otp_challenges_open_idx")
       .on(table.staff_id, table.expires_at)
       .where(sql`${table.consumed_at} is null`),
+    index("hub_staff_otp_challenges_ip_idx").on(table.request_ip_hmac, table.created_at),
+    check(
+      "hub_staff_otp_challenges_digest_alg_check",
+      sql`${table.code_digest_alg} in ('sha256', 'hkdf-hmac-sha256')`,
+    ),
+    check(
+      "hub_staff_otp_challenges_delivery_provider_check",
+      sql`${table.delivery_provider} is null or ${table.delivery_provider} in ('resend', 'ghl')`,
+    ),
   ],
 ).enableRLS();
+
+export type HubStaffOtpDigestAlg = "sha256" | "hkdf-hmac-sha256";
 
 export type HubStaffOtpChallengeRow = typeof hub_staff_otp_challenges.$inferSelect;
 
@@ -3216,3 +3375,131 @@ export const deposit_relief_entries = pgTable(
 
 export type DepositReliefEntryRow = typeof deposit_relief_entries.$inferSelect;
 export type DepositReliefEntryInsert = typeof deposit_relief_entries.$inferInsert;
+
+/* ---------------------------------------------------------------------------
+ * Phase 5 — Delivery / assembly proofs, order ops events & crate audits (0098, 0099).
+ * Additive sidecar tables keyed by `woo_order_id`. `ecommerce_order_mirrors` stays read-only.
+ * RLS deny-all for Data API; app connects as owner via POSTGRES_URL.
+ * ------------------------------------------------------------------------- */
+
+export type DeliveryProofStage =
+  | "pre_release_qc"
+  | "dock_staged"
+  | "delivered_placed"
+  | "assembly_complete";
+
+export type OrderOpsEventType =
+  | "qc_checklist_completed"
+  | "status_message_sent"
+  | "attention_flagged";
+
+export type OrderQcChecks = {
+  weldFinishOk: boolean;
+  cushionsOk: boolean;
+  stoneTopOk: boolean;
+  hardwareCoversOk: boolean;
+};
+
+export const delivery_assembly_proofs = pgTable(
+  "delivery_assembly_proofs",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    client_capture_uuid: uuid("client_capture_uuid").notNull().unique(),
+    woo_order_id: text("woo_order_id").notNull(),
+    proof_stage: text("proof_stage").$type<DeliveryProofStage>().notNull(),
+    storage_bucket: text("storage_bucket")
+      .$type<"photo-intake">()
+      .notNull()
+      .default("photo-intake"),
+    storage_path: text("storage_path").notNull(),
+    sha256: text("sha256").notNull(),
+    pixel_width: integer("pixel_width").notNull(),
+    pixel_height: integer("pixel_height").notNull(),
+    captured_by_staff_id: uuid("captured_by_staff_id").references(() => hub_staff_members.id),
+    captured_at: timestamp("captured_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index("delivery_assembly_proofs_order_idx").on(table.woo_order_id, table.captured_at),
+    check(
+      "delivery_assembly_proofs_stage_chk",
+      sql`${table.proof_stage} in ('pre_release_qc', 'dock_staged', 'delivered_placed', 'assembly_complete')`,
+    ),
+    check(
+      "delivery_assembly_proofs_bucket_chk",
+      sql`${table.storage_bucket} in ('photo-intake')`,
+    ),
+  ],
+).enableRLS();
+
+export type DeliveryAssemblyProofRow = typeof delivery_assembly_proofs.$inferSelect;
+export type DeliveryAssemblyProofInsert = typeof delivery_assembly_proofs.$inferInsert;
+
+export const ecommerce_order_ops_events = pgTable(
+  "ecommerce_order_ops_events",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    client_idempotency_key: uuid("client_idempotency_key").notNull().unique(),
+    woo_order_id: text("woo_order_id").notNull(),
+    fulfillment_mode: text("fulfillment_mode").$type<EcomFulfillmentMode>().notNull(),
+    event_type: text("event_type").$type<OrderOpsEventType>().notNull(),
+    qc_checks: jsonb("qc_checks").$type<OrderQcChecks | null>(),
+    ecommerce_stage_at_event: text("ecommerce_stage_at_event"),
+    ghl_outcome: text("ghl_outcome"),
+    recorded_by_staff_id: uuid("recorded_by_staff_id").references(() => hub_staff_members.id),
+    recorded_at: timestamp("recorded_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index("ecommerce_order_ops_events_order_idx").on(table.woo_order_id, table.recorded_at),
+    check(
+      "ecommerce_order_ops_events_mode_chk",
+      sql`${table.fulfillment_mode} in ('SCOTTSDALE_PICKUP', 'SOLANA_BEACH_PICKUP', 'FACTORY_WILL_CALL_PHOENIX', 'FEDEX_LTL', 'FACTORY_DELIVERY_TEAM')`,
+    ),
+    check(
+      "ecommerce_order_ops_events_type_chk",
+      sql`${table.event_type} in ('qc_checklist_completed', 'status_message_sent', 'attention_flagged')`,
+    ),
+  ],
+).enableRLS();
+
+export type EcommerceOrderOpsEventRow = typeof ecommerce_order_ops_events.$inferSelect;
+export type EcommerceOrderOpsEventInsert = typeof ecommerce_order_ops_events.$inferInsert;
+
+export const ecommerce_order_crate_audits = pgTable(
+  "ecommerce_order_crate_audits",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    client_idempotency_key: uuid("client_idempotency_key").notNull().unique(),
+    woo_order_id: text("woo_order_id").notNull(),
+    sku_summary: text("sku_summary").notNull(),
+    actual_length_in: numeric("actual_length_in", { precision: 6, scale: 2 }).notNull(),
+    actual_width_in: numeric("actual_width_in", { precision: 6, scale: 2 }).notNull(),
+    actual_height_in: numeric("actual_height_in", { precision: 6, scale: 2 }).notNull(),
+    actual_weight_lbs: numeric("actual_weight_lbs", { precision: 7, scale: 2 }).notNull(),
+    solver_legacy_json: jsonb("solver_legacy_json").$type<Record<string, unknown>>().notNull(),
+    solver_auto_json: jsonb("solver_auto_json").$type<Record<string, unknown>>().notNull(),
+    measured_by_staff_id: uuid("measured_by_staff_id").references(() => hub_staff_members.id),
+    measured_at: timestamp("measured_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index("ecommerce_order_crate_audits_order_idx").on(table.woo_order_id, table.measured_at),
+    check(
+      "ecommerce_order_crate_audits_len_chk",
+      sql`${table.actual_length_in} > 0 and ${table.actual_length_in} <= 300`,
+    ),
+    check(
+      "ecommerce_order_crate_audits_wid_chk",
+      sql`${table.actual_width_in} > 0 and ${table.actual_width_in} <= 150`,
+    ),
+    check(
+      "ecommerce_order_crate_audits_hgt_chk",
+      sql`${table.actual_height_in} > 0 and ${table.actual_height_in} <= 150`,
+    ),
+    check(
+      "ecommerce_order_crate_audits_wgt_chk",
+      sql`${table.actual_weight_lbs} > 0 and ${table.actual_weight_lbs} <= 5000`,
+    ),
+  ],
+).enableRLS();
+
+export type EcommerceOrderCrateAuditRow = typeof ecommerce_order_crate_audits.$inferSelect;
+export type EcommerceOrderCrateAuditInsert = typeof ecommerce_order_crate_audits.$inferInsert;

@@ -173,12 +173,13 @@ export type WooInboundMergeDecision =
  */
 export function sanitizeInboundAssignedAddons(
   raw: unknown,
-): Array<{ addonSku: string; enabled: boolean; priceOverride?: number | null }> {
+): Array<{ addonSku: string; enabled: boolean; priceOverride?: number | null; position?: number }> {
   if (!Array.isArray(raw)) return [];
   const out: Array<{
     addonSku: string;
     enabled: boolean;
     priceOverride?: number | null;
+    position?: number;
   }> = [];
   const seen = new Set<string>();
   for (const entry of raw) {
@@ -195,12 +196,18 @@ export function sanitizeInboundAssignedAddons(
         : row.price_override != null
           ? Number(row.price_override)
           : undefined;
+    // Phase 5.1: operator add-on order survives the inbound sanitizer.
+    const position =
+      row.position != null && row.position !== "" && Number.isFinite(Number(row.position))
+        ? Math.floor(Number(row.position))
+        : undefined;
     out.push({
       addonSku: sku,
       enabled: row.enabled !== false,
       ...(priceOverride != null && Number.isFinite(priceOverride)
         ? { priceOverride }
         : {}),
+      ...(position != null && position >= 0 ? { position } : {}),
     });
   }
   return out;

@@ -251,7 +251,8 @@ describe("showroom decoupling static guards", () => {
 
 describe("showroom load under exhausted bucket (0ms Katana wait)", () => {
   it("sales path composes Hub badge + sanitized warning without rate-limit leak", () => {
-    const syncedAt = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString();
+    // Phase 1 F6: red now means two missed 3h Katana cycles (> 375m), so use 7h.
+    const syncedAt = new Date(Date.now() - 7 * 60 * 60 * 1000).toISOString();
     const badge = resolveHubSyncBadge(syncedAt);
     const warning = sanitizeShowroomSyncWarning(
       "Katana shared rate-limit bucket: no token available after 30221ms. Deferring.",

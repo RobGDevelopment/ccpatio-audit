@@ -3,12 +3,23 @@
  * Updates only commerce-owned fields — never Brizy / Astra / RankMath / gallery
  * images unless the Hub hero URL explicitly changed.
  */
-import { WooCommerceApiError } from "@/lib/woocommerce-catalog";
+import { WooCommerceApiError, wooFetchTimeoutMs } from "@/lib/woocommerce-catalog";
+import {
+  assertCatalogWriteAllowed,
+  guardWooCatalogHttpWrite,
+} from "@/server/catalog/publish-guard";
 import {
   assertMakeFurniturePriceFloor,
   MakeFurniturePriceFloorError,
 } from "@/server/woocommerce/make-furniture-price-floor";
 import { facingSuffix } from "@/server/ecommerce/grouped-sku-resolve";
+import {
+  buildWooImageAltText,
+  buildWooImageTitle,
+  cleanMediaSubject,
+  resolveWooImageAlt,
+  resolveWooImageName,
+} from "@/server/ecommerce/three-way-catalog-truth";
 import {
   WOO_BUILD_DIM_ATTRIBUTE_NAMES,
   WOO_VARIATION_ATTRIBUTE_NAMES,
@@ -296,6 +307,12 @@ export type HubParentInput = {
   /** Existing Woo gallery — preserved unless heroImageUrl is set and ownership claimed. */
   preserveExistingImages?: boolean;
   /**
+   * Phase 5.1: true when an operator deleted or re-ordered gallery photos in Hub
+   * (`gallery_image_urls` in `operator_locked_fields`). The push then sends Hub's
+   * exact curated list, so photos deleted in Hub are removed from WooCommerce.
+   */
+  galleryCurated?: boolean;
+  /**
    * Family listing snapshot for the fail-closed Phase-1 + Mia publish gate.
    * When provided, `pushParentToWoo` evaluates `evaluateParentWooPublishGate`
    * (dry-run returns blockReasons; live throws WooParentPublishGateError).
@@ -359,7 +376,13 @@ export type HubParentInput = {
    * from the outbound payload.
    */
   existingMeta?: Array<{ id?: number; key: string; value: unknown }>;
-  existingImages?: Array<{ id?: number; src?: string }>;
+  /** Live WP gallery (Woo REST images[] carry `alt` + `name`, used to keep human alt text). */
+  existingImages?: Array<{ id?: number; src?: string; alt?: string; name?: string }>;
+  /**
+   * Phase 0c: Hub-approved custom alt text keyed by image URL (query ignored). Highest priority
+   * over existing WordPress alt and the generated default.
+   */
+  imageAltByUrl?: Record<string, string> | null;
   /**
    * Optional explicit WooCommerce category assignments.
    * Ignored unless `overrideCategories: true` is explicitly passed AND non-empty,
@@ -421,6 +444,77 @@ export function mediaFilenameKey(url: string | null | undefined): string | null 
     const base = clean.split("?")[0]?.split("/").filter(Boolean).pop() ?? "";
     return base ? base.toLowerCase() : null;
   }
+}
+
+export type WooParentImageRef = { id: number } | { src: string };
+
+/**
+ * Phase 5.1: decide the parent `images[]` for a Hub → Woo push (or `null` to omit
+ * `images` so WordPress keeps its gallery untouched).
+ *
+ *  - Operator-curated gallery (deleted / re-ordered in Hub): Hub's exact list wins,
+ *    even over the default preserve-WP-gallery mode, so a photo deleted in Hub is
+ *    removed from WooCommerce. Never sends `[]` (no candidates → omit).
+ *  - Preserve mode (default entry points): omit.
+ *  - Single Hub hero + un-curated multi-image WP gallery: replace slot 0 with the
+ *    Hub hero and keep every other live WP attachment by id (the old code dropped
+ *    the hero here).
+ *  - Otherwise: Hub hero + gallery in order.
+ * Filename matches reuse existing Media Library ids (no duplicate attachments);
+ * `{ src }` entries are later rewritten by `applyWooMediaReuse` to <= 2048 px WebP.
+ */
+export function planWooParentImages(input: {
+  candidateImages: readonly string[];
+  existingImages?: ReadonlyArray<{ id?: number; src?: string }> | null;
+  preserveExistingImages?: boolean;
+  galleryCurated?: boolean;
+}): WooParentImageRef[] | null {
+  const candidates = input.candidateImages.filter((u) => Boolean(nonEmptyUrl(u)));
+  if (candidates.length === 0) return null;
+  const curated = input.galleryCurated === true;
+  if (input.preserveExistingImages === true && !curated) return null;
+
+  const existing = input.existingImages ?? [];
+  const existingByFilename = new Map<string, number>();
+  for (const img of existing) {
+    const id = typeof img.id === "number" && img.id > 0 ? img.id : null;
+    const src = nonEmptyUrl(img.src);
+    if (!id || !src) continue;
+    const filename = mediaFilenameKey(src);
+    if (filename && !existingByFilename.has(filename)) {
+      existingByFilename.set(filename, id);
+    }
+  }
+  const toRef = (src: string): WooParentImageRef => {
+    const filename = mediaFilenameKey(src);
+    const existingId = filename ? existingByFilename.get(filename) : undefined;
+    return existingId ? { id: existingId } : { src };
+  };
+  const dedupe = (refs: WooParentImageRef[]): WooParentImageRef[] => {
+    const seenIds = new Set<number>();
+    const seenSrc = new Set<string>();
+    return refs.filter((r) => {
+      if ("id" in r) {
+        if (seenIds.has(r.id)) return false;
+        seenIds.add(r.id);
+        return true;
+      }
+      if (seenSrc.has(r.src)) return false;
+      seenSrc.add(r.src);
+      return true;
+    });
+  };
+
+  const wpHasMultiGallery = existing.length > 1;
+  if (curated || !wpHasMultiGallery || candidates.length > 1) {
+    return dedupe(candidates.map(toRef));
+  }
+  // Single Hub hero vs a live multi-image WP gallery the operator never curated in Hub.
+  const keepRest = existing
+    .slice(1)
+    .filter((img) => typeof img.id === "number" && img.id > 0)
+    .map((img) => ({ id: img.id as number }));
+  return dedupe([toRef(candidates[0]!), ...keepRest]);
 }
 
 /**
@@ -1222,29 +1316,14 @@ export function buildSurgicalWooPayload(
       candidateImages.push(cleanImg);
     }
   }
-  const wpHasMultiGallery = (parent.existingImages?.length ?? 0) > 1;
-  const shouldWriteImages =
-    !parent.preserveExistingImages &&
-    candidateImages.length > 0 &&
-    !(wpHasMultiGallery && candidateImages.length <= 1);
-  if (shouldWriteImages) {
-    // Reuse existing Media Library attachment IDs when the filename matches so
-    // REST pushes do not mint -1/-4/-5 duplicate attachments on every sync.
-    const existingByFilename = new Map<string, number>();
-    for (const img of parent.existingImages ?? []) {
-      const id = typeof img.id === "number" && img.id > 0 ? img.id : null;
-      const src = nonEmptyUrl(img.src);
-      if (!id || !src) continue;
-      const filename = mediaFilenameKey(src);
-      if (filename && !existingByFilename.has(filename)) {
-        existingByFilename.set(filename, id);
-      }
-    }
-    product.images = candidateImages.map((src) => {
-      const filename = mediaFilenameKey(src);
-      const existingId = filename ? existingByFilename.get(filename) : undefined;
-      return existingId ? { id: existingId } : { src };
-    });
+  const plannedImages = planWooParentImages({
+    candidateImages,
+    existingImages: parent.existingImages,
+    preserveExistingImages: parent.preserveExistingImages === true,
+    galleryCurated: parent.galleryCurated === true,
+  });
+  if (plannedImages) {
+    product.images = plannedImages;
   }
   // Otherwise omit `images` entirely so Woo keeps Brizy/PrimeView multi-image gallery.
 
@@ -1372,7 +1451,7 @@ export function buildSurgicalWooPayload(
     protectedMetaOmitted: (parent.existingMeta ?? [])
       .filter((m) => typeof m.key === "string" && isProtectedMetaKey(m.key))
       .map((m) => m.key),
-    imagesOmitted: !shouldWriteImages,
+    imagesOmitted: plannedImages === null,
     categoriesOmitted: !("categories" in product),
   };
 
@@ -1568,12 +1647,17 @@ export async function wooV3Fetch<T = unknown>(
   pathname: string,
   options: { method?: string; body?: unknown } = {},
 ): Promise<{ data: T; status: number }> {
+  // Phase 0a chokepoint A: catalog product PUT/POST/DELETE never leaves the process in
+  // Practice mode, whichever caller reached it. Reads (GET) always pass.
+  guardWooCatalogHttpWrite(pathname, options.method);
   await hydrateWooConnectionFromDb();
   const conn = resolveWooConnection();
   if (!conn.configured) {
     throw new WooCommerceApiError(conn.reason, 0);
   }
   const url = `${conn.baseUrl}/wp-json/wc/v3${pathname}`;
+  // Phase 1 F6: 20s GET / 45s write, matching `wooFetch`. Order reads stay on woo-rest-client.
+  const timeoutMs = wooFetchTimeoutMs(options.method);
   const runRequest = (targetUrl: string, useBasicHeader: boolean) =>
     fetch(targetUrl, {
       method: options.method ?? "GET",
@@ -1584,18 +1668,30 @@ export async function wooV3Fetch<T = unknown>(
         ...(options.body ? { "Content-Type": "application/json" } : {}),
       },
       body: options.body ? JSON.stringify(options.body) : undefined,
-      signal: AbortSignal.timeout(25_000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
 
-  let response = await runRequest(url, true);
-  if (
-    (response.status === 401 || response.status === 403) &&
-    conn.baseUrl.toLowerCase().startsWith("https://")
-  ) {
-    response = await runRequest(
-      appendWooQueryAuth(url, conn.consumerKey, conn.consumerSecret),
-      false,
-    );
+  let response: Response;
+  try {
+    response = await runRequest(url, true);
+    if (
+      (response.status === 401 || response.status === 403) &&
+      conn.baseUrl.toLowerCase().startsWith("https://")
+    ) {
+      response = await runRequest(
+        appendWooQueryAuth(url, conn.consumerKey, conn.consumerSecret),
+        false,
+      );
+    }
+  } catch (error: unknown) {
+    const name = error instanceof Error ? error.name : "";
+    if (name === "TimeoutError" || name === "AbortError") {
+      throw new WooCommerceApiError(
+        `WooCommerce did not answer within ${Math.round(timeoutMs / 1000)}s (${(options.method ?? "GET").toUpperCase()} ${pathname.split("?")[0]}).`,
+        504,
+      );
+    }
+    throw error;
   }
 
   const text = await response.text();
@@ -1615,10 +1711,17 @@ export async function wooV3Fetch<T = unknown>(
         ? (parsed as { message: string }).message
         : `WooCommerce HTTP ${response.status}`;
     const safeMsg = redactWooSecrets(rawMsg, conn.consumerKey, conn.consumerSecret);
-    throw new WooCommerceApiError(
+    const apiError = new WooCommerceApiError(
       response.status === 403 ? `${safeMsg} — ${WOO_WAF_403_GUIDANCE}` : safeMsg,
       response.status,
     );
+    // Phase 0b: keep Woo's machine code (e.g. woocommerce_product_invalid_image_id) for self-heal.
+    const wooCode =
+      parsed && typeof parsed === "object" && typeof (parsed as { code?: unknown }).code === "string"
+        ? (parsed as { code: string }).code
+        : null;
+    if (wooCode) Object.assign(apiError, { code: wooCode });
+    throw apiError;
   }
   return { data: parsed as T, status: response.status };
 }
@@ -2050,6 +2153,21 @@ export async function clearConflictingSimpleFinSku(
 }
 
 /**
+ * Phase 0a: the live product's gallery/meta could not be read, so the push for this
+ * family is aborted rather than risking a gallery wipe.
+ */
+export class WooGalleryReadError extends WooCommerceApiError {
+  constructor(sku: string, productId: number, cause: string) {
+    super(
+      `Could not read the website photos for ${sku} (#${productId}): ${cause.slice(0, 160)}. ` +
+        "Push stopped so the existing website gallery is not replaced. Try again in a minute.",
+      0,
+    );
+    this.name = "WooGalleryReadError";
+  }
+}
+
+/**
  * Variable→Simple demotion guard: true when the push targets a Simple product but
  * the existing Woo post is Variable with child variations (would orphan them).
  */
@@ -2078,9 +2196,17 @@ export async function pushParentToWoo(
     includeCopy?: boolean;
     overrideCategories?: boolean;
     units?: WooStoreUnits;
+    /**
+     * Phase 0a: `true` keeps the live WordPress gallery untouched (no `images` in the PUT).
+     * Entry points default this to true and pass `false` only for an explicit
+     * overwrite_legacy_media request. Omitted → the parent's own preserveExistingImages.
+     */
+    preserveWpImages?: boolean;
   },
 ): Promise<{
   dryRun: boolean;
+  /** True when the Website Push Lock turned a live push into a Practice dry-run. */
+  practice?: boolean;
   productId: string | null;
   preview: Record<string, unknown>;
   clearedCollisions?: ClearedSkuCollision[];
@@ -2092,6 +2218,17 @@ export async function pushParentToWoo(
   publishGate?: ParentWooPublishGateResult;
   draftedLaterVariationIds?: number[];
 }> {
+  // Phase 0a Website Push Lock: in Practice mode a live push becomes a dry-run before any
+  // network I/O (no collision clears, no lookups, no PUT/POST/DELETE).
+  const catalogLock = assertCatalogWriteAllowed();
+  const practiceForced = !catalogLock.allowed && options?.dryRun !== true;
+  if (practiceForced) {
+    options = { ...options, dryRun: true };
+  }
+  if (options?.preserveWpImages === true) {
+    parent.preserveExistingImages = true;
+  }
+
   // Anti-bulldozer: strip CAD placeholder URLs; never wipe live Woo with [].
   const sanitizedGallery = sanitizeOutboundWooGalleryUrls(parent.galleryImageUrls);
   if (sanitizedGallery === null) {
@@ -2323,14 +2460,23 @@ export async function pushParentToWoo(
   if (!isCreate && !options?.dryRun && resolveWooConnection().configured) {
     // PR #22: ALWAYS fetch live meta_data (with ids) so `_wapf_fieldgroup` sanitizer
     // runs on every pushParentToWoo / pushSkuToWoo path against the live Woo object.
+    // Phase 0a gallery fail-closed: if the live gallery cannot be read (error, timeout or
+    // no images[] in the body), abort this family. Falling through used to leave
+    // existingImages undefined → wpHasMultiGallery=false → a single Hub image replaced a
+    // live multi-photo gallery.
+    let galleryReadError: string | null = null;
     try {
       const existingProd = await wooV3Fetch<{
         id?: number;
-        images?: Array<{ id?: number; src?: string }>;
+        images?: Array<{ id?: number; src?: string; alt?: string; name?: string }>;
         meta_data?: Array<{ id?: number; key?: string; value?: unknown }>;
       }>(`/products/${productId}?_fields=id,images,meta_data`);
-      if (!parent.existingImages && Array.isArray(existingProd.data?.images)) {
-        parent.existingImages = existingProd.data.images;
+      if (!parent.existingImages) {
+        if (Array.isArray(existingProd.data?.images)) {
+          parent.existingImages = existingProd.data.images;
+        } else {
+          galleryReadError = "response had no images[]";
+        }
       }
       if (Array.isArray(existingProd.data?.meta_data)) {
         parent.existingMeta = existingProd.data.meta_data
@@ -2344,8 +2490,11 @@ export async function pushParentToWoo(
             value: m.value,
           }));
       }
-    } catch {
-      // soft — images/meta hydrate failure; WAPF sanitize skipped if meta absent
+    } catch (err) {
+      galleryReadError = err instanceof Error ? err.message : String(err);
+    }
+    if (galleryReadError) {
+      throw new WooGalleryReadError(parent.sku, productId, galleryReadError);
     }
     if (parent.productType !== "simple" && !parent.existingVariationIdsBySku) {
       const varMap: Record<string, number> = {};
@@ -2449,10 +2598,12 @@ export async function pushParentToWoo(
   if (options?.dryRun || !resolveWooConnection().configured) {
     return {
       dryRun: true,
+      ...(practiceForced ? { practice: true } : {}),
       productId: parent.wooProductId ?? null,
       preview: {
         ...built.dryRunPreview,
         ...gateFields,
+        ...(practiceForced ? { practice: true, practiceReasons: catalogLock.reasons } : {}),
       },
       clearedCollisions,
       imageWarnings: imageWarnings.length ? imageWarnings : undefined,
@@ -2503,11 +2654,23 @@ export async function pushParentToWoo(
         };
       }
     }
+    // Phase 0b: SHA-256 media reuse ({ id }) / woo-web derivative sideload ({ src }).
+    const wooHost = resolveWooConnection().host ?? "";
+    const sourceImages = snapshotWooImages(built.product);
+    const mediaPlan = await applyWooMediaReuse(built.product, wooHost);
+    // Phase 0c: { id|src, alt, name } on every image in the ordered gallery.
+    applyWooImageSeo(built.product, {
+      productName: parent.name,
+      sourceImages,
+      existingImages: parent.existingImages,
+      altOverrides: parent.imageAltByUrl,
+    });
     // Single PUT parent + single variations/batch per parent (no 3N serial timeout).
-    const putRes = await wooV3Fetch<{
+    const putRes = await writeWooProductWithMedia<{
       id?: number;
+      images?: Array<{ id?: number }>;
       meta_data?: Array<{ id?: number; key?: string; value?: unknown }>;
-    }>(`/products/${productId}`, { method: "PUT", body: built.product });
+    }>(`/products/${productId}`, "PUT", built.product, mediaPlan, wooHost);
     assertWapfFieldgroupPutPersisted({
       productId,
       outboundMeta: (built.product.meta_data ?? []) as Array<{
@@ -2537,10 +2700,22 @@ export async function pushParentToWoo(
     };
   }
 
-  const created = await wooV3Fetch<{ id?: number }>("/products", {
-    method: "POST",
-    body: built.product,
+  const createHost = resolveWooConnection().host ?? "";
+  const createSourceImages = snapshotWooImages(built.product);
+  const createMediaPlan = await applyWooMediaReuse(built.product, createHost);
+  applyWooImageSeo(built.product, {
+    productName: parent.name,
+    sourceImages: createSourceImages,
+    existingImages: parent.existingImages,
+    altOverrides: parent.imageAltByUrl,
   });
+  const created = await writeWooProductWithMedia<{ id?: number; images?: Array<{ id?: number }> }>(
+    "/products",
+    "POST",
+    built.product,
+    createMediaPlan,
+    createHost,
+  );
   const id = created.data?.id;
   if (id == null) throw new WooCommerceApiError("Woo product create returned no id", created.status);
   if (
@@ -2561,6 +2736,207 @@ export async function pushParentToWoo(
     imageWarnings: imageWarnings.length ? imageWarnings : undefined,
     ...gateFields,
   };
+}
+
+// ── Phase 0b: SHA-256 Woo media reuse (0094) ────────────────────────────────
+
+type WooMediaPlanEntry = {
+  index: number;
+  sha256: string;
+  /** "" for a 0094 `{ id }` hit until the self-heal retry materializes a derivative. */
+  webPath: string;
+  webUrl: string;
+  reused: boolean;
+  /** The Hub URL this slot came from (last-resort `{ src }` if no derivative can be built). */
+  sourceUrl: string;
+  identity: import("@/server/assets/photo-pipeline").WooWebIdentity;
+  naming: import("@/server/assets/photo-pipeline").WooWebNaming | null;
+};
+
+type WooImageEntry = { id?: number; src?: string; alt?: string; name?: string };
+
+/** Keeps `alt` / `name` (and anything else) while swapping the `{ id }` / `{ src }` reference. */
+function withImageRef(img: WooImageEntry | null | undefined, ref: { id: number } | { src: string }): WooImageEntry {
+  const rest: WooImageEntry = { ...(img ?? {}) };
+  delete rest.id;
+  delete rest.src;
+  return { ...ref, ...rest };
+}
+
+/** Shallow copy of `product.images` before media reuse rewrites them (keeps the Hub URLs). */
+export function snapshotWooImages(product: Record<string, unknown>): WooImageEntry[] {
+  return Array.isArray(product.images)
+    ? (product.images as WooImageEntry[]).map((img) => (img && typeof img === "object" ? { ...img } : img))
+    : [];
+}
+
+const imageUrlKey = (url: string | null | undefined) => String(url ?? "").split("?")[0]!.trim();
+
+/**
+ * Phase 0c: deterministic `alt` (<= 125) + clean `name` on EVERY image already in
+ * `product.images`, in order. Priority for alt: Hub-approved custom alt → genuine human alt on
+ * the live WP attachment → generated. Never adds, drops or reorders images, and is a no-op when
+ * the push omits `images` (Phase 0a preserve mode) or the product has no name.
+ */
+export function applyWooImageSeo(
+  product: Record<string, unknown>,
+  ctx: {
+    productName?: string | null;
+    sourceImages?: ReadonlyArray<WooImageEntry | null | undefined>;
+    existingImages?: ReadonlyArray<WooImageEntry> | null;
+    altOverrides?: Record<string, string> | null;
+    collectionLabel?: string | null;
+  } = {},
+): void {
+  const images = Array.isArray(product.images) ? (product.images as Array<WooImageEntry | null>) : null;
+  const productName = cleanMediaSubject(ctx.productName ?? (typeof product.name === "string" ? product.name : ""));
+  if (!images || images.length === 0 || !productName) return;
+  const existingById = new Map<number, WooImageEntry>();
+  for (const e of ctx.existingImages ?? []) {
+    if (typeof e?.id === "number" && e.id > 0 && !existingById.has(e.id)) existingById.set(e.id, e);
+  }
+  const overrides = new Map<string, string>();
+  for (const [url, alt] of Object.entries(ctx.altOverrides ?? {})) {
+    if (typeof alt === "string" && alt.trim()) overrides.set(imageUrlKey(url), alt);
+  }
+  product.images = images.map((img, index) => {
+    if (!img || typeof img !== "object") return img;
+    const source = ctx.sourceImages?.[index] ?? img;
+    const wp = typeof img.id === "number" ? existingById.get(img.id) : undefined;
+    const { alt } = resolveWooImageAlt({
+      hubAlt: overrides.get(imageUrlKey(source?.src)) ?? overrides.get(imageUrlKey(img.src)) ?? null,
+      wpAlt: wp?.alt ?? null,
+      generated: buildWooImageAltText({ productName, collectionLabel: ctx.collectionLabel, index }),
+    });
+    const name = resolveWooImageName({
+      wpName: wp?.name ?? null,
+      generated: buildWooImageTitle({ productName, index }),
+    });
+    return { ...img, alt, name };
+  });
+}
+
+export function isWooInvalidImageIdError(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  if (code === "woocommerce_product_invalid_image_id") return true;
+  return /invalid image id/i.test(error instanceof Error ? error.message : "");
+}
+
+/**
+ * Rewrites `product.images` in place: every Hub image (`{ src }` on this project's Supabase)
+ * becomes `{ id }` when 0094 already maps its sha256 on this Woo host (no storage write), otherwise
+ * `{ src }` of its <= 2048 px GPS-free derivative. Phase 0c: when the product has a slug (or name)
+ * that derivative is materialized as `woo-web/{slug}-{index}-{sha8}.webp` so WordPress ingests a
+ * clean filename. `alt` / `name` on an entry are kept. `{ id }` entries from filename reuse and
+ * non-Hub URLs are left untouched. No-op under CATALOG_DERIVATIVE_PIPELINE=legacy.
+ */
+export async function applyWooMediaReuse(
+  product: Record<string, unknown>,
+  host: string,
+): Promise<WooMediaPlanEntry[]> {
+  const images = Array.isArray(product.images) ? (product.images as WooImageEntry[]) : null;
+  if (!images || images.length === 0 || !host) return [];
+  const media = await import("@/server/assets/photo-pipeline");
+  if (media.catalogDerivativePipeline() === "legacy") return [];
+  const identities = await Promise.all(
+    images.map((img) =>
+      img && typeof img.src === "string" && !(typeof img.id === "number" && img.id > 0)
+        ? media.identifyWooWebSource(img.src).catch(() => null)
+        : Promise.resolve(null),
+    ),
+  );
+  const known = await media.lookupWooMediaAttachments(
+    host,
+    identities.flatMap((r) => (r ? [r.sha256] : [])),
+  );
+  const slugSource =
+    typeof product.slug === "string" && product.slug.trim()
+      ? product.slug
+      : typeof product.name === "string"
+        ? product.name
+        : "";
+  const plan: WooMediaPlanEntry[] = [];
+  const next = await Promise.all(
+    images.map(async (img, index): Promise<WooImageEntry> => {
+      const identity = identities[index];
+      if (!identity) return img;
+      const naming = slugSource ? { slug: slugSource, galleryIndex: index } : null;
+      const sourceUrl = String(img.src ?? "");
+      const id = known.get(identity.sha256);
+      if (id) {
+        plan.push({ index, sha256: identity.sha256, webPath: "", webUrl: "", reused: true, sourceUrl, identity, naming });
+        return withImageRef(img, { id });
+      }
+      const web = await media.materializeWooWebDerivative(identity, naming).catch(() => null);
+      if (!web) return img;
+      plan.push({
+        index,
+        sha256: identity.sha256,
+        webPath: web.webPath,
+        webUrl: web.webUrl,
+        reused: false,
+        sourceUrl,
+        identity,
+        naming,
+      });
+      return withImageRef(img, { src: web.webUrl });
+    }),
+  );
+  product.images = next;
+  return plan.sort((a, b) => a.index - b.index);
+}
+
+/**
+ * PUT/POST the parent product. On `woocommerce_product_invalid_image_id` (a cached attachment was
+ * deleted in WordPress) the stale 0094 rows are dropped and the write is retried ONCE with
+ * `{ src }`. Successful sideloads are cached back into 0094. Practice mode still applies: this
+ * only ever calls wooV3Fetch, which refuses catalog writes unless both publish switches are live.
+ */
+export async function writeWooProductWithMedia<T extends { id?: number; images?: Array<{ id?: number }> }>(
+  pathname: string,
+  method: "PUT" | "POST",
+  product: Record<string, unknown>,
+  plan: WooMediaPlanEntry[],
+  host: string,
+): Promise<{ data: T; status: number }> {
+  let res: { data: T; status: number };
+  try {
+    res = await wooV3Fetch<T>(pathname, { method, body: product });
+  } catch (error: unknown) {
+    const reused = plan.filter((p) => p.reused);
+    if (!isWooInvalidImageIdError(error) || reused.length === 0) throw error;
+    const media = await import("@/server/assets/photo-pipeline");
+    const images = product.images as WooImageEntry[];
+    for (const p of reused) {
+      await media.forgetWooMediaAttachment(host, p.sha256).catch(() => undefined);
+      if (!p.webUrl) {
+        const web = await media.materializeWooWebDerivative(p.identity, p.naming).catch(() => null);
+        if (web) {
+          p.webPath = web.webPath;
+          p.webUrl = web.webUrl;
+        }
+      }
+      // Phase 0c: the retry keeps the slot's alt + name ({ src, alt, name }).
+      images[p.index] = withImageRef(images[p.index], { src: p.webUrl || p.sourceUrl });
+      p.reused = false;
+    }
+    res = await wooV3Fetch<T>(pathname, { method, body: product });
+  }
+  const fresh = plan.filter((p) => !p.reused);
+  const returned = Array.isArray(res.data?.images) ? res.data.images : [];
+  const sent = Array.isArray(product.images) ? (product.images as unknown[]) : [];
+  if (fresh.length > 0 && returned.length === sent.length) {
+    const media = await import("@/server/assets/photo-pipeline");
+    for (const p of fresh) {
+      const id = returned[p.index]?.id;
+      if (typeof id === "number" && id > 0) {
+        await media
+          .rememberWooMediaAttachment({ host, sha256: p.sha256, wpAttachmentId: id, wooWebPath: p.webPath })
+          .catch(() => false);
+      }
+    }
+  }
+  return res;
 }
 
 /** Bounded-concurrency helper for bulk parent sync (default 4). */

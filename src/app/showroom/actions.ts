@@ -19,6 +19,13 @@ import {
   getPublicObjectUrl,
   getStorageObjectInfo,
 } from "@/lib/supabase-storage";
+import {
+  PHOTO_INTAKE_BUCKET,
+  commitStagedPhoto,
+  masterExtForMime,
+  photoCommitMode,
+  stagingKeyFor,
+} from "@/server/assets/photo-pipeline";
 import { getDb } from "@/server/db/client";
 import { inventory_holds, sku_mappings } from "@/server/db/schema";
 import {
@@ -240,9 +247,14 @@ async function requireShowroomPhotoEditor(
 }
 
 /**
- * Step 1: signed PUT to a VERSIONED key `product-images/showroom/<SKU>/<ts>-<rand>.<ext>`
- * (<= 50 MiB, `upsert: false`). The legacy root `{SKU}.jpg` is never written, so a signed URL
- * can't overwrite it and no CDN cache can serve the previous photo.
+ * Step 1: signed PUT for a VERSIONED key `showroom/<SKU>/<ts>-<rand>.<ext>` (<= 50 MiB,
+ * `upsert: false`). The legacy root `{SKU}.jpg` is never written, so a signed URL can't
+ * overwrite it and no CDN cache can serve the previous photo.
+ *
+ * Phase 0b (GPS fix): in the default `PHOTO_COMMIT_MODE=inline`, the browser PUTs the raw phone
+ * photo to the PRIVATE `photo-intake` bucket under `staging/<key>`; raw camera bytes (EXIF GPS)
+ * never land in public `product-images`. Step 2 strips them server-side before promotion.
+ * `PHOTO_COMMIT_MODE=direct` is the emergency rollback to the pre-0b direct public PUT.
  */
 export async function requestVariantImageUpload(input: {
   sku: string;
@@ -271,10 +283,19 @@ export async function requestVariantImageUpload(input: {
       .where(eq(sku_mappings.global_sku, sku))
       .limit(1);
     if (!mapping) return { ok: false, error: `SKU not found: ${sku}` };
-    const path = buildVersionedImagePath({ scope: "showroom", sku, ext: valid.ext });
+    if (photoCommitMode() === "direct") {
+      const path = buildVersionedImagePath({ scope: "showroom", sku, ext: valid.ext });
+      if (!path) return { ok: false, error: "Could not build an upload path for this SKU." };
+      const signed = await createAssetSignedUpload({ bucket: IMAGE_UPLOAD_BUCKET, path });
+      return { ok: true, path: signed.path, signedUrl: signed.signedUrl };
+    }
+    const masterExt = masterExtForMime(valid.mime);
+    if (!masterExt) return { ok: false, error: "Use a JPG, PNG, WebP or AVIF photo." };
+    const path = buildVersionedImagePath({ scope: "showroom", sku, ext: masterExt });
     if (!path) return { ok: false, error: "Could not build an upload path for this SKU." };
-    const signed = await createAssetSignedUpload({ bucket: IMAGE_UPLOAD_BUCKET, path });
-    return { ok: true, path: signed.path, signedUrl: signed.signedUrl };
+    const signed = await createAssetSignedUpload({ bucket: PHOTO_INTAKE_BUCKET, path: stagingKeyFor(path) });
+    // The client echoes the FINAL key back to attach; the staging key is always derived server-side.
+    return { ok: true, path, signedUrl: signed.signedUrl };
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : "Could not start the upload.";
     return { ok: false, error: message };
@@ -282,7 +303,8 @@ export async function requestVariantImageUpload(input: {
 }
 
 /**
- * Step 2: verify the PUT object, then persist per the uploader's choice:
+ * Step 2: commit the staged photo (Phase 0b: GPS strip + full-res master + web derivative), or
+ * in `direct` rollback mode verify the PUT object, then persist per the uploader's choice:
  * - `showroom`: showroom_stock_photos only. finished_goods_catalog.image_url (the website feed
  *   image) is NOT touched.
  * - `showroom_and_website`: also writes finished_goods_catalog.image_url (image_url only).
@@ -308,8 +330,15 @@ export async function attachShowroomStockImage(input: {
     return { ok: false, error: "Image path does not belong to this SKU." };
   }
   try {
-    const checked = checkUploadedImageObject(await getStorageObjectInfo(IMAGE_UPLOAD_BUCKET, path));
-    if (!checked.ok) return checked;
+    if (photoCommitMode() === "direct") {
+      const checked = checkUploadedImageObject(await getStorageObjectInfo(IMAGE_UPLOAD_BUCKET, path));
+      if (!checked.ok) return checked;
+    } else {
+      // Phase 0b: staged photo-intake bytes → GPS-free full-res master at `path` in product-images
+      // (+ woo-web derivative); the staged object is deleted. Nothing below runs on a rejection.
+      const committed = await commitStagedPhoto({ masterPath: path });
+      if (!committed.ok) return { ok: false, error: committed.error };
+    }
     const imageUrl = cacheBustedImageUrl(getPublicObjectUrl(IMAGE_UPLOAD_BUCKET, path), path);
     const website = target === "showroom_and_website";
 

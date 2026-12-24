@@ -50,8 +50,11 @@ import {
   deriveFreightFromBuildDims,
   inferGeometryShape,
   inferProductArchetype,
+  netSideFromCratedIn,
+  netWeightFromDerivedFreightLb,
   parseFgcTextDim,
   parseWeightLb,
+  wooDimsLookCrated,
   type ProductArchetype,
 } from "../../src/server/ecommerce/build-dims";
 import { isMiaPhase1LaunchListing } from "../../src/server/ecommerce/launch-phase";
@@ -991,11 +994,36 @@ function deriveShip(
   const dims = catalogDims(sku, cat);
   const def = ARCHETYPE_SHIP_DEFAULTS[archetype];
   const basis: string[] = [];
-  let w = dims.w ?? woo?.dims.l ?? null;
-  let d = dims.d ?? woo?.dims.w ?? null;
-  let h = dims.h ?? woo?.dims.h ?? null;
-  let net = dims.net ?? woo?.weight ?? null;
-  basis.push(dims.w != null || dims.d != null ? "fgc_dims" : woo?.dims.l ? "woo_dims" : "archetype_default_dims");
+  // Phase 0d: Woo `dimensions` were pushed from crated ship profiles (build + 4). Used as build
+  // input they derive +8 freight, so a crate-shaped Woo size is rebased to net (− 4) first, and
+  // its weight (net + carton tare) loses the tare.
+  const wooCrated = Boolean(
+    woo &&
+      wooDimsLookCrated({
+        globalSku: sku,
+        lengthIn: woo.dims.l,
+        widthIn: woo.dims.w,
+        overallWidthIn: dims.w,
+        overallDepthIn: dims.d,
+      }),
+  );
+  const wooNet = (v: number | null | undefined) =>
+    v == null ? null : wooCrated ? netSideFromCratedIn(v) : v;
+  let w = dims.w ?? wooNet(woo?.dims.l);
+  let d = dims.d ?? wooNet(woo?.dims.w);
+  let h = dims.h ?? wooNet(woo?.dims.h);
+  let net =
+    dims.net ??
+    (woo?.weight != null ? (wooCrated ? netWeightFromDerivedFreightLb(woo.weight) : woo.weight) : null);
+  basis.push(
+    dims.w != null || dims.d != null
+      ? "fgc_dims"
+      : woo?.dims.l
+        ? wooCrated
+          ? "woo_dims_crate_rebased_to_net"
+          : "woo_dims"
+        : "archetype_default_dims",
+  );
   if (w == null && d == null && dims.dia == null) {
     w = def.w;
     d = def.d;

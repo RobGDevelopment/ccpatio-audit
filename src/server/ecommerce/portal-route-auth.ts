@@ -13,7 +13,7 @@ import {
   getEmbedSessionVerifySecrets,
   verifyEmbedSessionToken,
 } from "@/lib/embed-auth";
-import { getPimSession, sessionFromEmbedClaims } from "@/lib/pim-audit";
+import { getPimSession, isEmbedPrincipal, sessionFromEmbedClaims } from "@/lib/pim-audit";
 import { authenticatePrimeviewHandoffToken } from "@/lib/primeview-handoff-auth";
 import {
   isEmailAllowedByPartnerPolicy,
@@ -59,9 +59,22 @@ async function authorizePartnerIdentity(input: {
   };
 }
 
+export type EcommerceOperatorActor = {
+  ok: true;
+  email: string;
+  name: string;
+  isPartner?: boolean;
+  /** Phase 5.1: role claim when known (embed / PIM session), for RBAC predicates. */
+  role?: string | null;
+  /** Phase 5.1: true for the anonymous GHL iframe principal. */
+  embedSession?: boolean;
+  /** Phase 5.1: the verified embed token, forwarded so server actions resolve the same session. */
+  embedToken?: string | null;
+};
+
 export async function authorizeEcommerceOperatorRequest(
   request: Request,
-): Promise<{ ok: true; email: string; name: string; isPartner?: boolean } | { ok: false }> {
+): Promise<EcommerceOperatorActor | { ok: false }> {
   let url: URL | null = null;
   try {
     url = new URL(request.url);
@@ -83,9 +96,20 @@ export async function authorizeEcommerceOperatorRequest(
       const s = sessionFromEmbedClaims(claims);
       const partner = isPartnerSession(s);
       if (partner) {
-        return authorizePartnerIdentity({ email: s.email, name: s.name });
+        const p = await authorizePartnerIdentity({ email: s.email, name: s.name });
+        return p.ok
+          ? { ...p, role: s.ghl_role ?? null, embedSession: false, embedToken: presentedEmbedToken }
+          : p;
       }
-      return { ok: true, email: s.email, name: s.name, isPartner: false };
+      return {
+        ok: true,
+        email: s.email,
+        name: s.name,
+        isPartner: false,
+        role: s.ghl_role ?? null,
+        embedSession: isEmbedPrincipal(s),
+        embedToken: presentedEmbedToken,
+      };
     }
   }
 
@@ -95,16 +119,22 @@ export async function authorizeEcommerceOperatorRequest(
     if (partner) {
       // Kill-switch + allowlist already applied inside getPimSession for partners,
       // but re-assert so route auth never elevates a reserved email.
-      return authorizePartnerIdentity({
+      const p = await authorizePartnerIdentity({
         email: pimSession.email,
         name: pimSession.name || pimSession.email,
       });
+      return p.ok
+        ? { ...p, role: pimSession.ghl_role ?? null, embedSession: false, embedToken: queryEmbedToken }
+        : p;
     }
     return {
       ok: true,
       email: pimSession.email,
       name: pimSession.name || pimSession.email,
       isPartner: false,
+      role: pimSession.ghl_role ?? null,
+      embedSession: isEmbedPrincipal(pimSession),
+      embedToken: queryEmbedToken,
     };
   }
 

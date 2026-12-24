@@ -1,9 +1,16 @@
 /**
  * Hub inventory sync freshness + operator-facing badge copy for Current Inventory.
+ *
+ * Phase 1 F6: aligned to the Katana heartbeat cron (`0 *\/3 * * *`, every 180 minutes).
+ *   <= 195m (one cycle + 15m grace)  → green
+ *   195m – 375m (missed one cycle)   → amber, background re-sync queued
+ *   >  375m (missed two) or a sync error → red, Refresh shown
+ * The old 45m / 2h thresholds turned the badge amber/red between two healthy 3h runs.
  */
 
-export const HUB_SYNC_FRESH_MS = 45 * 60 * 1000;
-export const HUB_SYNC_STALE_MS = 2 * 60 * 60 * 1000;
+export const KATANA_SYNC_CRON_MINUTES = 180;
+export const HUB_SYNC_FRESH_MS = (KATANA_SYNC_CRON_MINUTES + 15) * 60 * 1000;
+export const HUB_SYNC_STALE_MS = (2 * KATANA_SYNC_CRON_MINUTES + 15) * 60 * 1000;
 
 export type HubSyncBadgeTone = "green" | "amber" | "red";
 
@@ -45,11 +52,13 @@ export function formatHubSyncAge(ageMs: number): string {
 export function resolveHubSyncBadge(
   lastSyncedAt: string | Date | null | undefined,
   nowMs: number = Date.now(),
+  options: { syncError?: string | null } = {},
 ): HubSyncBadge {
   const ageMs = hubSyncAgeMs(lastSyncedAt, nowMs);
   const ageLabel = formatHubSyncAge(ageMs);
-  // < 30m = Green · 30m–2h = Amber · > 2h = Red (Stale — Xh ago)
-  if (ageMs < HUB_SYNC_FRESH_MS) {
+  const errored = Boolean(options.syncError?.trim());
+  // <= 195m = Green · 195m–375m = Amber · > 375m or a sync error = Red
+  if (!errored && ageMs <= HUB_SYNC_FRESH_MS) {
     return {
       tone: "green",
       ageMs,
@@ -60,8 +69,8 @@ export function resolveHubSyncBadge(
       shouldQueueBackgroundSync: false,
     };
   }
-  // 30m–2h inclusive lower bound, exclusive upper → Amber; > 2h → Red
-  if (ageMs < HUB_SYNC_STALE_MS) {
+  // 195m exclusive – 375m inclusive → Amber; > 375m → Red
+  if (!errored && ageMs <= HUB_SYNC_STALE_MS) {
     return {
       tone: "amber",
       ageMs,

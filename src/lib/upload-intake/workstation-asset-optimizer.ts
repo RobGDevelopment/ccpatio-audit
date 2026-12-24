@@ -47,8 +47,40 @@ export interface WorkstationImageReport {
   byteSize: number;
   detectedSignature: DetectedFileSignature;
   hasTransparency: boolean | null;
+  /** Phase 0b: true only when the photo exceeds what the server accepts (> 52 MP or > 50 MB). */
   isOversized: boolean;
   megapixels: number;
+}
+
+/**
+ * Phase 0b (R1): full-resolution masters are kept. The server strips GPS and makes the
+ * <= 2048 px web copy itself, so the workstation only ever shrinks a photo that would be refused
+ * (> 52 MP or > 50 MB). Mirrors PHOTO_MAX_PIXELS / PHOTO_MAX_BYTES in
+ * src/server/assets/photo-pipeline.ts (not imported: that module is server-only).
+ */
+export const WORKSTATION_MAX_PIXELS = 52_000_000;
+export const WORKSTATION_MAX_BYTES = 52_428_800;
+
+export function exceedsServerPhotoLimits(width: number, height: number, byteSize: number): boolean {
+  return width * height > WORKSTATION_MAX_PIXELS || byteSize > WORKSTATION_MAX_BYTES;
+}
+
+/** Target size that fits the pixel budget, never enlarging. 12–50 MP photos come back unchanged. */
+export function fitWithinPixelBudget(
+  width: number,
+  height: number,
+  maxPixels = WORKSTATION_MAX_PIXELS,
+  maxDimension = Number.POSITIVE_INFINITY,
+): { width: number; height: number } {
+  let ratio = 1;
+  const area = width * height;
+  if (area > maxPixels) ratio = Math.min(ratio, Math.sqrt(maxPixels / area));
+  const longest = Math.max(width, height);
+  if (longest > maxDimension) ratio = Math.min(ratio, maxDimension / longest);
+  return {
+    width: Math.max(1, Math.floor(width * ratio)),
+    height: Math.max(1, Math.floor(height * ratio)),
+  };
 }
 
 export interface OptimizedImageResult {
@@ -519,7 +551,7 @@ export async function inspectImageOnWorkstation(
       }
     }
 
-    const isOversized = width > 4096 || file.size > 12 * 1024 * 1024;
+    const isOversized = exceedsServerPhotoLimits(width, height, file.size);
     const megapixels = Math.round(((width * height) / 1_000_000) * 10) / 10;
 
     return {
@@ -537,18 +569,21 @@ export async function inspectImageOnWorkstation(
 }
 
 /**
- * High-quality client-side downscaling (default max 3200px) using OffscreenCanvas
- * so oversized 4K+/12MB+ photos upload quickly without server memory spikes.
+ * Client-side fit for photos the server would refuse (> 52 MP). Phase 0b removed the old
+ * 3200 px default (which cut 12–50 MP masters to ~7.68 MP): within the budget the pixel size is
+ * kept, and only an explicit `maxDimension` caps the long edge.
  */
 export async function optimizeImageOnWorkstation(
   file: File,
   options: {
     maxDimension?: number;
+    maxPixels?: number;
     format?: ImageFormatChoice;
     quality?: number;
   } = {},
 ): Promise<OptimizedImageResult> {
-  const maxDim = options.maxDimension ?? 3200;
+  const maxDim = options.maxDimension ?? Number.POSITIVE_INFINITY;
+  const maxPixels = options.maxPixels ?? WORKSTATION_MAX_PIXELS;
   const format = options.format ?? "jpeg_photo";
   const quality = options.quality ?? 0.88;
 
@@ -567,10 +602,12 @@ export async function optimizeImageOnWorkstation(
 
   const decoded = await decodeImageSource(file);
   try {
-    const longest = Math.max(decoded.width, decoded.height);
-    const ratio = longest > maxDim ? maxDim / longest : 1;
-    const targetW = Math.max(1, Math.round(decoded.width * ratio));
-    const targetH = Math.max(1, Math.round(decoded.height * ratio));
+    const { width: targetW, height: targetH } = fitWithinPixelBudget(
+      decoded.width,
+      decoded.height,
+      maxPixels,
+      maxDim,
+    );
 
     let blob: Blob;
     if (typeof OffscreenCanvas !== "undefined") {

@@ -33,6 +33,7 @@ import {
   resolveWarrantyDefaults,
   sanitizeGeneratedCopyForArchetype,
   scrubPolicyCopy,
+  shouldRegenerateSeoDescription,
   slugifyClean,
   stripHtmlToPlainText,
   dedupeGalleryImageUrls,
@@ -1040,7 +1041,9 @@ export async function buildNeedsReviewBackfillSummary(): Promise<NeedsReviewBack
     const currentSeoTitle = normText(row.seoTitle);
     const currentSeoDesc = normText(row.seoDescription);
     const currentSlug = normText(row.slug);
-    if (!nameCheck.needsFriendlyName && (!currentSeoTitle || !currentSeoDesc || !currentSlug)) {
+    // Phase 0c: a pre-0c "..."-truncated summary is regenerated (whole sentences); human copy is kept.
+    const seoDescNeedsRegen = shouldRegenerateSeoDescription(currentSeoDesc);
+    if (!nameCheck.needsFriendlyName && (!currentSeoTitle || seoDescNeedsRegen || !currentSlug)) {
       const seo = generateCleanSeoMetadata({
         cleanTitle: nameCheck.cleanTitle,
         globalSku: sku,
@@ -1073,14 +1076,21 @@ export async function buildNeedsReviewBackfillSummary(): Promise<NeedsReviewBack
         });
         counts.googleSearch += 1;
       }
-      if (!locked.has("seo_description") && !currentSeoDesc && seo.seoDescription) {
+      if (
+        !locked.has("seo_description") &&
+        seoDescNeedsRegen &&
+        seo.seoDescription &&
+        seo.seoDescription !== currentSeoDesc
+      ) {
         fields.push({
           field: "seo_description",
           plainLabel: "Google Search Summary",
           proposedValue: seo.seoDescription,
           sourceLabel: "CC Patio Search Defaults",
-          cleanedNotice: null,
-          reason: "Hub Google Search Summary is blank; pre-filled cleanly for search results",
+          cleanedNotice: currentSeoDesc ? "Rewrote Cut-Off Summary" : null,
+          reason: currentSeoDesc
+            ? 'Hub Google Search Summary was cut off with "..."; rewritten as whole sentences (120–155 characters)'
+            : "Hub Google Search Summary is blank; pre-filled cleanly for search results",
         });
         counts.googleSearch += 1;
       }

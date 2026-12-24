@@ -1,0 +1,410 @@
+/*
+ * Phase 2 `/m` phone shell themes (docs/plans/FINAL_VERIFIED_BUILD_PLAN.md §2.4, ADR-2.3).
+ * Imported only by `src/app/(phone)/m/layout.tsx`. Every selector is scoped under
+ * `[data-m-theme]`, so desktop pages and `globals.css` are untouched.
+ * Daylight body text is >= 7:1 on its canvas for outdoor (Arizona sun) use.
+ */
+
+[data-m-theme="dark"] {
+  --m-bg-canvas: #0c0e12;
+  --m-bg-surface: #151921;
+  --m-bg-elevated: #1e2430;
+  --m-text-primary: #f5f7fa;
+  --m-text-secondary: #c0c7d4;
+  --m-border-strong: #333c4d;
+  --m-accent-primary: #e5a93c;
+  --m-accent-on-primary: #0c0e12;
+  --m-status-ok: #4ade80;
+  --m-status-warn: #fbbf24;
+  --m-status-err: #f87171;
+  color-scheme: dark;
+}
+
+[data-m-theme="daylight"] {
+  --m-bg-canvas: #faf7f2;
+  --m-bg-surface: #ffffff;
+  --m-bg-elevated: #f0ebe1;
+  --m-text-primary: #111315;
+  --m-text-secondary: #2c3137;
+  --m-border-strong: #1f242b;
+  --m-accent-primary: #7c2d12;
+  --m-accent-on-primary: #ffffff;
+  --m-status-ok: #0f5132;
+  --m-status-warn: #78350f;
+  --m-status-err: #881337;
+  color-scheme: light;
+}
+
+[data-m-theme] {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  background: var(--m-bg-canvas);
+  color: var(--m-text-primary);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 16px;
+  line-height: 1.45;
+  -webkit-text-size-adjust: 100%;
+  overflow: hidden;
+}
+
+[data-m-theme] *,
+[data-m-theme] *::before,
+[data-m-theme] *::after {
+  box-sizing: border-box;
+}
+
+[data-m-theme] .m-main {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: calc(env(safe-area-inset-top) + 16px) calc(env(safe-area-inset-right) + 16px) 32px
+    calc(env(safe-area-inset-left) + 16px);
+}
+
+[data-m-theme] .m-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 640px;
+  margin: 0 auto;
+  width: 100%;
+}
+
+[data-m-theme] h1.m-title {
+  font-size: 24px;
+  line-height: 1.2;
+  margin: 0;
+  font-weight: 700;
+}
+
+[data-m-theme] h2.m-subtitle {
+  font-size: 18px;
+  margin: 0 0 8px;
+  font-weight: 700;
+}
+
+[data-m-theme] .m-muted {
+  color: var(--m-text-secondary);
+  margin: 0;
+}
+
+[data-m-theme] .m-card {
+  background: var(--m-bg-surface);
+  border: 1px solid var(--m-border-strong);
+  border-radius: 14px;
+  padding: 16px;
+  min-width: 0;
+}
+
+[data-m-theme] .m-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: var(--m-bg-elevated);
+  border: 1px solid var(--m-border-strong);
+  font-weight: 700;
+  font-size: 15px;
+}
+
+[data-m-theme] .m-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  flex: 0 0 auto;
+  background: var(--m-text-secondary);
+}
+[data-m-theme] .m-dot[data-tone="green"] { background: var(--m-status-ok); }
+[data-m-theme] .m-dot[data-tone="amber"] { background: var(--m-status-warn); }
+[data-m-theme] .m-dot[data-tone="red"] { background: var(--m-status-err); }
+
+[data-m-theme] .m-tone-red { color: var(--m-status-err); }
+[data-m-theme] .m-tone-amber { color: var(--m-status-warn); }
+[data-m-theme] .m-tone-green { color: var(--m-status-ok); }
+
+/* Buttons + link-buttons: >= 48px tap targets everywhere. */
+[data-m-theme] .m-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 48px;
+  min-width: 48px;
+  padding: 0 18px;
+  border-radius: 12px;
+  border: 1px solid var(--m-border-strong);
+  background: var(--m-bg-elevated);
+  color: var(--m-text-primary);
+  font: inherit;
+  font-size: 16px;
+  font-weight: 700;
+  text-decoration: none;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+[data-m-theme] .m-btn[data-variant="primary"] {
+  background: var(--m-accent-primary);
+  border-color: var(--m-accent-primary);
+  color: var(--m-accent-on-primary);
+}
+[data-m-theme] .m-btn[data-block="true"] { width: 100%; }
+[data-m-theme] .m-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+[data-m-theme] .m-btn:focus-visible,
+[data-m-theme] .m-input:focus-visible {
+  outline: 3px solid var(--m-accent-primary);
+  outline-offset: 2px;
+}
+
+[data-m-theme] .m-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+}
+
+/* Inputs: >= 16px so iOS never zooms. */
+[data-m-theme] .m-label {
+  display: block;
+  font-weight: 700;
+  margin: 0 0 6px;
+}
+[data-m-theme] .m-input {
+  display: block;
+  width: 100%;
+  min-height: 52px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--m-border-strong);
+  background: var(--m-bg-surface);
+  color: var(--m-text-primary);
+  font: inherit;
+  font-size: 16px;
+}
+
+/* One real OTP input with a 6-cell visual overlay (ADR-2.4). */
+[data-m-theme] .m-otp {
+  position: relative;
+  height: 60px;
+}
+[data-m-theme] .m-otp-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  font-size: 16px;
+  opacity: 0.011;
+  color: transparent;
+  caret-color: transparent;
+  background: transparent;
+  border: 0;
+  letter-spacing: 0;
+  z-index: 2;
+}
+[data-m-theme] .m-otp-cells {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+  pointer-events: none;
+}
+[data-m-theme] .m-otp-cell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 12px;
+  border: 1px solid var(--m-border-strong);
+  background: var(--m-bg-surface);
+  font-size: 24px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+[data-m-theme] .m-otp-cell[data-active="true"] {
+  border-color: var(--m-accent-primary);
+  box-shadow: 0 0 0 2px var(--m-accent-primary);
+}
+
+[data-m-theme] .m-notice {
+  border-radius: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--m-border-strong);
+  background: var(--m-bg-elevated);
+}
+[data-m-theme] .m-notice[data-tone="warn"] { border-color: var(--m-status-warn); }
+[data-m-theme] .m-notice[data-tone="err"] { border-color: var(--m-status-err); }
+
+/* Product list */
+[data-m-theme] .m-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+[data-m-theme] .m-product {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+[data-m-theme] .m-thumb {
+  width: 88px;
+  height: 88px;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--m-bg-elevated);
+  border: 1px solid var(--m-border-strong);
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--m-text-secondary);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+[data-m-theme] .m-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+[data-m-theme] .m-product-name {
+  font-weight: 700;
+  margin: 0 0 4px;
+  overflow-wrap: anywhere;
+}
+[data-m-theme] .m-meta {
+  margin: 0;
+  color: var(--m-text-secondary);
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+
+/* Bottom tab bar */
+[data-m-theme] .m-tabbar {
+  flex: 0 0 auto;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  border-top: 1px solid var(--m-border-strong);
+  background: var(--m-bg-surface);
+  padding: 6px calc(env(safe-area-inset-right) + 8px) calc(env(safe-area-inset-bottom) + 6px)
+    calc(env(safe-area-inset-left) + 8px);
+  gap: 4px;
+}
+[data-m-theme] .m-tab {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 52px;
+  min-width: 48px;
+  border-radius: 12px;
+  color: var(--m-text-secondary);
+  font-weight: 700;
+  font-size: 15px;
+  text-decoration: none;
+}
+
+/* Active tab and tab visibility are driven by markers each page renders (no client JS). */
+[data-m-theme]:has([data-m-active="home"]) .m-tab[data-tab="home"],
+[data-m-theme]:has([data-m-active="products"]) .m-tab[data-tab="products"],
+[data-m-theme]:has([data-m-active="apps"]) .m-tab[data-tab="apps"] {
+  color: var(--m-accent-on-primary);
+  background: var(--m-accent-primary);
+}
+[data-m-theme]:has([data-m-hide-tabs="true"]) .m-tabbar {
+  display: none;
+}
+[data-m-theme]:has([data-m-deny-tab="products"]) .m-tab[data-tab="products"],
+[data-m-theme]:has([data-m-deny-tab="capture"]) .m-tab[data-tab="capture"],
+[data-m-theme]:has([data-m-deny-tab="orders"]) .m-tab[data-tab="orders"] {
+  display: none;
+}
+
+/* Large checkbox rows for touch targets (>= 48px height, >= 16px text, 24px box). */
+[data-m-theme] .m-check {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  padding: 6px 0;
+  font-size: 16px;
+  cursor: pointer;
+}
+[data-m-theme] .m-check input[type="checkbox"] {
+  width: 24px;
+  height: 24px;
+  flex: 0 0 auto;
+  font-size: 16px;
+  accent-color: var(--m-accent-primary);
+}
+
+/* In-DOM asset viewer (never top-level navigation inside the standalone app). */
+[data-m-theme] .m-sheet {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: var(--m-bg-canvas);
+  color: var(--m-text-primary);
+}
+[data-m-theme] .m-sheet::backdrop {
+  background: rgba(0, 0, 0, 0.6);
+}
+[data-m-theme] .m-sheet-inner {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+[data-m-theme] .m-sheet-bar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  padding: calc(env(safe-area-inset-top) + 8px) calc(env(safe-area-inset-right) + 12px) 8px
+    calc(env(safe-area-inset-left) + 12px);
+  border-bottom: 1px solid var(--m-border-strong);
+  background: var(--m-bg-surface);
+}
+[data-m-theme] .m-sheet-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 700;
+}
+[data-m-theme] .m-sheet-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px calc(env(safe-area-inset-right) + 12px) calc(env(safe-area-inset-bottom) + 12px)
+    calc(env(safe-area-inset-left) + 12px);
+}
+[data-m-theme] .m-sheet-body img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+[data-m-theme] .m-sheet-body iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: #ffffff;
+}

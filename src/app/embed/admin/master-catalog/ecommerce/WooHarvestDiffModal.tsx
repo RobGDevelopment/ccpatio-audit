@@ -23,7 +23,25 @@ export type WooHarvestDiffModalProps = {
   onClose: () => void;
   embedToken?: string | null;
   onToast?: (msg: string) => void;
+  /** Phase 5.1: refresh the Master Catalog list right after a successful apply. */
+  onApplied?: (updated: number) => void;
 };
+
+/** Phase 5.1: every harvest `skipped*` action (hub_has_value, locked, quarantine) kept Hub's value. */
+export function countHarvestKeptHubValue(
+  diffs: ReadonlyArray<{ action?: string | null }>,
+): number {
+  return diffs.filter((d) => {
+    const action = String(d.action ?? "");
+    return action.startsWith("skipped") || action === "skip_protected";
+  }).length;
+}
+
+/** Phase 5.1: the harvest route authenticates embed tokens via `?embedToken=` (portal-route-auth). */
+export function harvestRouteQuery(embedToken: string | null | undefined): string {
+  const token = (embedToken ?? "").trim();
+  return token ? `?embedToken=${encodeURIComponent(token)}` : "";
+}
 
 const FIELD_GROUPS = [
   { id: "descriptions", label: "Descriptions", write: true },
@@ -50,6 +68,7 @@ export function WooHarvestDiffModal({
   onClose,
   embedToken,
   onToast,
+  onApplied,
 }: WooHarvestDiffModalProps) {
   const [busy, start] = useTransition();
   const [groups, setGroups] = useState<string[]>([
@@ -76,14 +95,7 @@ export function WooHarvestDiffModal({
     return new Set(actionable.map((d) => d.sku)).size;
   }, [actionable]);
 
-  const skippedProtectedCount = useMemo(() => {
-    return diffs.filter(
-      (d) =>
-        d.action === "skip_protected" ||
-        d.action === "skipped" ||
-        /protect|lock|non.?empty|fill.?empty/i.test(d.reason ?? ""),
-    ).length;
-  }, [diffs]);
+  const skippedProtectedCount = useMemo(() => countHarvestKeptHubValue(diffs), [diffs]);
 
   const writeFieldCount = groups.length;
   const readOnlyFieldCount = 0; // harvest groups are write-capable; preview itself is dry-run
@@ -92,7 +104,7 @@ export function WooHarvestDiffModal({
 
   async function postHarvest(mode: "dry_run" | "apply") {
     setError(null);
-    const q = embedToken ? `?token=${encodeURIComponent(embedToken)}` : "";
+    const q = harvestRouteQuery(embedToken);
     const res = await fetch(`/api/ecommerce/woo-harvest-3d${q}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -103,9 +115,10 @@ export function WooHarvestDiffModal({
         fillEmptyOnly: true,
       }),
     });
-    const json = (await res.json()) as {
+    const json = (await res.json().catch(() => ({}))) as {
       ok?: boolean;
       error?: string;
+      message?: string;
       diffs?: HarvestDiffRow[];
       batchId?: string | null;
       wouldUpdate?: number;
@@ -114,9 +127,10 @@ export function WooHarvestDiffModal({
       errors?: string[];
     };
     if (!res.ok || json.ok === false) {
-      throw new Error(json.error || json.errors?.[0] || `HTTP ${res.status}`);
+      throw new Error(json.message ?? json.error ?? json.errors?.[0] ?? `HTTP ${res.status}`);
     }
     const nextDiffs = json.diffs ?? [];
+    const keptHub = countHarvestKeptHubValue(nextDiffs);
     setDiffs(nextDiffs);
     setBatchId(json.batchId ?? null);
     setScanned(json.scanned ?? 0);
@@ -124,9 +138,10 @@ export function WooHarvestDiffModal({
     setUpdated(json.updated ?? 0);
     setSummary(
       mode === "apply"
-        ? `Queued fill-blank pull applied ${json.updated ?? 0} empty fields (scanned ${json.scanned ?? 0} products).`
-        : `Dry run ready: ${json.wouldUpdate ?? 0} empty fields can be filled (scanned ${json.scanned ?? 0} products).`,
+        ? `Queued fill-blank pull applied ${json.updated ?? 0} empty fields (scanned ${json.scanned ?? 0} products). ${keptHub} fields kept Hub value.`
+        : `Dry run ready: ${json.wouldUpdate ?? 0} empty fields can be filled (scanned ${json.scanned ?? 0} products). ${keptHub} fields kept Hub value.`,
     );
+    if (mode === "apply") onApplied?.(json.updated ?? 0);
     return json;
   }
 
@@ -196,7 +211,8 @@ export function WooHarvestDiffModal({
                 Read-only preview groups: <strong>{readOnlyFieldCount}</strong>
               </li>
               <li className="sm:col-span-2">
-                Protected / skipped notes: <strong>{skippedProtectedCount}</strong>
+                Fields kept Hub value (protected / skipped):{" "}
+                <strong data-testid="woo-harvest-kept-hub-count">{skippedProtectedCount}</strong>
               </li>
             </ul>
             <div className="mt-2 space-y-1 text-[11px] text-slate-600">

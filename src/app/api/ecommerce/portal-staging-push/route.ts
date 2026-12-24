@@ -6,6 +6,7 @@
 import { NextResponse } from "next/server";
 import { runPortalStagingPush } from "@/app/embed/admin/master-catalog/actions";
 import { authorizeEcommerceOperatorRequest } from "@/server/ecommerce/portal-route-auth";
+import { canEditCatalogMerchandising } from "@/server/ecommerce/ecommerce-32-finish-roster";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -15,6 +16,21 @@ export async function POST(request: Request) {
   const actor = await authorizeEcommerceOperatorRequest(request);
   if (!actor.ok) {
     return NextResponse.json({ ok: false, error: "unauthorized" }, { status: 401 });
+  }
+  // Phase 5.1 Stage 4 (R2): same merchandising gate as /api/ecommerce/woo-sync — a
+  // verified identity that cannot edit the catalog never reaches the push engine.
+  if (
+    !canEditCatalogMerchandising({
+      email: actor.email,
+      role: actor.role ?? null,
+      embedSession: actor.embedSession === true,
+      partnerSession: actor.isPartner === true,
+    })
+  ) {
+    return NextResponse.json(
+      { ok: false, error: "forbidden", message: "Your login cannot push catalog products to the website." },
+      { status: 403 },
+    );
   }
   let body: {
     kind?: string;
@@ -59,6 +75,8 @@ export async function POST(request: Request) {
     overwrite_legacy_media: body.overwrite_legacy_media === true,
     authorizedByApiRoute: true,
     partnerSession: actor.isPartner === true,
+    // Phase 5.1: forward the verified token so trusted-live-push checks see the real session.
+    embedToken: actor.embedToken ?? null,
     cursor: typeof body.cursor === "number" ? body.cursor : 0,
     limit: typeof body.limit === "number" ? body.limit : 8,
     selectedDestination: body.selectedDestination ?? null,

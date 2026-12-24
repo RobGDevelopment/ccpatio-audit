@@ -409,10 +409,10 @@ export default function GuidedAssetUploadModal({
     setOptimizingImage(true);
     setErrorMessage(null);
     try {
+      // Phase 0b: keep full resolution; only shrink to the 52 MP server limit (no 3200 px cap).
       const optimized = await optimizeImageOnWorkstation(primary, {
-        maxDimension: 3200,
         format: imageFormat,
-        quality: 0.88,
+        quality: 0.92,
       });
       setSelectedFiles([optimized.file]);
       const refreshed = await inspectImageOnWorkstation(optimized.file, {
@@ -1079,8 +1079,8 @@ export default function GuidedAssetUploadModal({
                     {imageReport.isOversized ? (
                       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-950">
                         <span>
-                          Large image detected — optimize locally to max 3200px before
-                          uploading.
+                          This photo is over the 52 MP / 50 MB upload limit. Shrink it on
+                          this machine to fit; smaller photos upload at full resolution.
                         </span>
                         <button
                           type="button"

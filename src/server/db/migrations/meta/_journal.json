@@ -673,6 +673,48 @@
       "when": 1797951600000,
       "tag": "0093_showroom_stock_photos",
       "breakpoints": true
+    },
+    {
+      "idx": 96,
+      "version": "7",
+      "when": 1798038000000,
+      "tag": "0094_woo_media_attachment_map",
+      "breakpoints": true
+    },
+    {
+      "idx": 97,
+      "version": "7",
+      "when": 1798124400000,
+      "tag": "0095_security_grants_and_staff_otp",
+      "breakpoints": true
+    },
+    {
+      "idx": 98,
+      "version": "7",
+      "when": 1798210800000,
+      "tag": "0096_staff_invites_and_feature_grants",
+      "breakpoints": true
+    },
+    {
+      "idx": 99,
+      "version": "7",
+      "when": 1798297200000,
+      "tag": "0097_docs_center_collections_and_versions",
+      "breakpoints": true
+    },
+    {
+      "idx": 100,
+      "version": "7",
+      "when": 1798383600000,
+      "tag": "0098_delivery_assembly_proofs",
+      "breakpoints": true
+    },
+    {
+      "idx": 101,
+      "version": "7",
+      "when": 1798470000000,
+      "tag": "0099_order_crate_audits",
+      "breakpoints": true
     }
   ]
 }

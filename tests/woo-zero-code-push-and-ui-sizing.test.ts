@@ -205,26 +205,43 @@ describe("4 · FIN-* mint preview", () => {
 });
 
 describe("5 · Zero-code bridges + catalog push gate", () => {
-  it("confirmLiveCatalogPush authorizes catalog write without ERP live env", () => {
-    const prevDown = process.env.DOWNSTREAM_MUTATIONS;
-    const prevWoo = process.env.WOO_LEDGER_MODE;
+  it("confirmLiveCatalogPush authorizes catalog write without ERP live env (catalog switches live)", () => {
+    // Phase 0a: the catalog pill follows the catalog publish switches, never the order ledger.
+    const keys = [
+      "DOWNSTREAM_MUTATIONS",
+      "WOO_LEDGER_MODE",
+      "CATALOG_PUBLISH_MODE",
+      "WOO_CATALOG_PUBLISH_MODE",
+      "QA_EGRESS_BLOCK",
+    ] as const;
+    const prev = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
     process.env.DOWNSTREAM_MUTATIONS = "false";
     process.env.WOO_LEDGER_MODE = "log";
+    delete process.env.QA_EGRESS_BLOCK;
     try {
+      // Catalog switches not live → Practice, even with the operator's confirmation.
+      process.env.CATALOG_PUBLISH_MODE = "log";
+      process.env.WOO_CATALOG_PUBLISH_MODE = "log";
       const sim = stagingPushGuardrailMessage();
       expect(sim.liveWrite).toBe(false);
       expect(sim.catalogPushAuthorized).toBe(false);
+      const locked = stagingPushGuardrailMessage({ confirmLiveCatalogPush: true });
+      expect(locked.liveWrite).toBe(false);
+      expect(locked.mode).toBe("practice");
 
+      // Catalog switches live → authorized storefront push while the ERP ledger stays log.
+      process.env.CATALOG_PUBLISH_MODE = "live";
+      process.env.WOO_CATALOG_PUBLISH_MODE = "live";
       const auth = stagingPushGuardrailMessage({ confirmLiveCatalogPush: true });
       expect(auth.liveWrite).toBe(true);
       expect(auth.catalogPushAuthorized).toBe(true);
       expect(auth.label).toMatch(/Authorized storefront catalog push/i);
-      expect(auth.label).toMatch(/DOWNSTREAM_MUTATIONS remains false/i);
+      expect(auth.label).toMatch(/order ledgers untouched/i);
     } finally {
-      if (prevDown === undefined) delete process.env.DOWNSTREAM_MUTATIONS;
-      else process.env.DOWNSTREAM_MUTATIONS = prevDown;
-      if (prevWoo === undefined) delete process.env.WOO_LEDGER_MODE;
-      else process.env.WOO_LEDGER_MODE = prevWoo;
+      for (const k of keys) {
+        if (prev[k] === undefined) delete process.env[k];
+        else process.env[k] = prev[k];
+      }
     }
   });
 

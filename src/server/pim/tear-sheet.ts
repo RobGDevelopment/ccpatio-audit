@@ -1,3 +1,11 @@
+/**
+ * Customer tear sheet (jsPDF). Phase 4 (AC-4.1, AC-4.8):
+ * - Dimensions are the NET furniture size from `resolveRosterNetDims` (build `overall_*_in`,
+ *   never the shipping-crate size in `catalog_ship_profiles`). An explicit invariant throws if the
+ *   rendered size would equal the crated ship-profile size while crated differs from net.
+ * - Customer brand boundary: the sheet says "CC Patio" only. This module never imports the
+ *   internal staff brand config.
+ */
 import { jsPDF } from "jspdf";
 import { getDb } from "@/server/db/client";
 import { and, eq } from "drizzle-orm";
@@ -6,10 +14,115 @@ import {
   finished_goods_catalog,
   ecommerce_listings,
   product_assets,
+  catalog_ship_profiles,
 } from "@/server/db/schema";
+import { parseFgcTextDim, resolveRosterNetDims, type ShipProfileDimsBasis } from "@/server/ecommerce/build-dims";
 import { storyHtmlToPlainText } from "./html-sanitize";
 import { getPimSession, isEmbedPrincipal } from "@/lib/pim-audit";
 import sharp from "sharp";
+
+/** Customer-facing brand line printed on every tear sheet. */
+export const TEAR_SHEET_BRAND_LINE = "CC Patio · ccpatio.com";
+
+/** Thrown when a tear sheet would print shipping-crate dimensions as the furniture size. */
+export class TearSheetCrateDimsError extends Error {
+  constructor(globalSku: string) {
+    super(`Tear sheet for ${globalSku} would print crate dimensions instead of furniture dimensions.`);
+    this.name = "TearSheetCrateDimsError";
+  }
+}
+
+type DimTriple = [number | null, number | null, number | null];
+
+const nearIn = (a: number, b: number) => Math.abs(a - b) <= 0.51;
+
+/** Same size: footprint in either order and the same height. */
+function sameDims(a: DimTriple, b: DimTriple): boolean {
+  if (a.some((v) => v == null) || b.some((v) => v == null)) return false;
+  const [al, ad, ah] = a as [number, number, number];
+  const [bl, bd, bh] = b as [number, number, number];
+  const footprint =
+    (nearIn(al, bl) && nearIn(ad, bd)) || (nearIn(al, bd) && nearIn(ad, bl));
+  return footprint && nearIn(ah, bh);
+}
+
+function posNumber(v: unknown): number | null {
+  if (v == null || v === "") return null;
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+/**
+ * AC-4.1 invariant: the printed size must never be the crated ship-profile size while the crated
+ * size differs from the net build size (or the profile is known to be crated).
+ */
+export function assertTearSheetDimsNotCrated(input: {
+  globalSku: string;
+  rendered: DimTriple;
+  crated: DimTriple;
+  net: DimTriple | null;
+  basis: ShipProfileDimsBasis;
+}): void {
+  if (!sameDims(input.rendered, input.crated)) return;
+  const cratedDiffersFromNet = input.net ? !sameDims(input.crated, input.net) : false;
+  if (input.basis === "crated" || cratedDiffersFromNet) {
+    throw new TearSheetCrateDimsError(input.globalSku);
+  }
+}
+
+/** Pure: the net dimension parts printed on the sheet, plus the numeric triple for the invariant. */
+export function buildTearSheetDimensionParts(input: {
+  globalSku: string;
+  legacyLength: string | null;
+  legacyDepth: string | null;
+  legacyHeight: string | null;
+  armHeight: string | null;
+  sitHeight: string | null;
+  naFields: readonly string[];
+  overallWidthIn: unknown;
+  overallDepthIn: unknown;
+  overallHeightIn: unknown;
+  diameterIn: unknown;
+  shipLengthIn: unknown;
+  shipWidthIn: unknown;
+  shipHeightIn: unknown;
+  freightAutoDerived: boolean | null;
+}): { parts: string[]; rendered: DimTriple; basis: ShipProfileDimsBasis } {
+  const net = resolveRosterNetDims({
+    legacyLength: input.legacyLength,
+    legacyDepth: input.legacyDepth,
+    legacyHeight: input.legacyHeight,
+    overallWidthIn: input.overallWidthIn,
+    overallDepthIn: input.overallDepthIn,
+    overallHeightIn: input.overallHeightIn,
+    diameterIn: input.diameterIn,
+    shipLengthIn: input.shipLengthIn,
+    shipWidthIn: input.shipWidthIn,
+    shipHeightIn: input.shipHeightIn,
+    freightAutoDerived: input.freightAutoDerived,
+    globalSku: input.globalSku,
+  });
+  const na = new Set(input.naFields);
+  const inches = (value: string) => {
+    const trimmed = value.trim();
+    return trimmed.endsWith(`"`) ? trimmed : `${trimmed}"`;
+  };
+  const width = net.length && !na.has("length") ? net.length : null;
+  const depth = net.depth && !na.has("depth") ? net.depth : null;
+  const height = net.height && !na.has("height") ? net.height : null;
+  const parts = [
+    width ? `Width  ${inches(width)}` : null,
+    depth ? `Depth  ${inches(depth)}` : null,
+    height ? `Height  ${inches(height)}` : null,
+    input.armHeight && !na.has("arm_height") ? `Arm  ${inches(input.armHeight)}` : null,
+    input.sitHeight && !na.has("sit_height") ? `Seat  ${inches(input.sitHeight)}` : null,
+  ].filter((part): part is string => Boolean(part));
+  return {
+    parts,
+    rendered: [parseFgcTextDim(width), parseFgcTextDim(depth), parseFgcTextDim(height)],
+    basis: net.basis,
+  };
+}
 
 export async function generateTearSheetPdf(
   globalSku: string,
@@ -25,11 +138,21 @@ export async function generateTearSheetPdf(
   const listingWhere = listingId
     ? and(eq(ecommerce_listings.id, listingId), eq(ecommerce_listings.global_sku, globalSku))
     : eq(ecommerce_listings.global_sku, globalSku);
-  const [[map], [cat], [list], assets] = await Promise.all([
+  const [[map], [cat], [list], assets, [ship]] = await Promise.all([
     db.select().from(sku_mappings).where(eq(sku_mappings.global_sku, globalSku)),
     db.select().from(finished_goods_catalog).where(eq(finished_goods_catalog.global_sku, globalSku)),
     db.select().from(ecommerce_listings).where(listingWhere).limit(1),
     db.select().from(product_assets).where(eq(product_assets.global_sku, globalSku)),
+    db
+      .select({
+        lengthIn: catalog_ship_profiles.length_in,
+        widthIn: catalog_ship_profiles.width_in,
+        heightIn: catalog_ship_profiles.height_in,
+        freightAutoDerived: catalog_ship_profiles.freight_auto_derived,
+      })
+      .from(catalog_ship_profiles)
+      .where(eq(catalog_ship_profiles.global_sku, globalSku))
+      .limit(1),
   ]);
 
   if (!map || !cat || !list) {
@@ -149,18 +272,35 @@ export async function generateTearSheetPdf(
   doc.line(margin, y, pageWidth - margin, y);
   y += 7;
 
-  const na = new Set(cat.na_fields || []);
-  const inches = (value: string) => {
-    const trimmed = value.trim();
-    return trimmed.endsWith('"') ? trimmed : `${trimmed}"`;
-  };
-  const dims = [
-    cat.length && !na.has("length") ? `Length  ${inches(cat.length)}` : null,
-    cat.depth && !na.has("depth") ? `Depth  ${inches(cat.depth)}` : null,
-    cat.height && !na.has("height") ? `Height  ${inches(cat.height)}` : null,
-    cat.arm_height && !na.has("arm_height") ? `Arm  ${inches(cat.arm_height)}` : null,
-    cat.sit_height && !na.has("sit_height") ? `Seat  ${inches(cat.sit_height)}` : null,
-  ].filter((part): part is string => Boolean(part));
+  // Net furniture size only (AC-4.1): never the crated ship-profile size.
+  const dimensionParts = buildTearSheetDimensionParts({
+    globalSku,
+    legacyLength: cat.length,
+    legacyDepth: cat.depth,
+    legacyHeight: cat.height,
+    armHeight: cat.arm_height,
+    sitHeight: cat.sit_height,
+    naFields: cat.na_fields || [],
+    overallWidthIn: cat.overall_width_in,
+    overallDepthIn: cat.overall_depth_in,
+    overallHeightIn: cat.overall_height_in,
+    diameterIn: cat.diameter_in,
+    shipLengthIn: ship?.lengthIn ?? null,
+    shipWidthIn: ship?.widthIn ?? null,
+    shipHeightIn: ship?.heightIn ?? null,
+    freightAutoDerived: ship?.freightAutoDerived ?? null,
+  });
+  const buildW = posNumber(cat.overall_width_in) ?? posNumber(cat.diameter_in);
+  const buildD = posNumber(cat.overall_depth_in) ?? posNumber(cat.diameter_in);
+  const buildH = posNumber(cat.overall_height_in);
+  assertTearSheetDimsNotCrated({
+    globalSku,
+    rendered: dimensionParts.rendered,
+    crated: [posNumber(ship?.lengthIn), posNumber(ship?.widthIn), posNumber(ship?.heightIn)],
+    net: buildW != null && buildD != null && buildH != null ? [buildW, buildD, buildH] : null,
+    basis: dimensionParts.basis,
+  });
+  const dims = dimensionParts.parts;
 
   if (dims.length > 0) {
     doc.setFont("helvetica", "normal");
@@ -177,8 +317,8 @@ export async function generateTearSheetPdf(
   }
 
   const footerText = cat.warranty_term_months
-    ? `Finish and fabric shown are representative. Specification is confirmed at order. Warranty: ${cat.warranty_term_months} months.`
-    : "Finish and fabric shown are representative. Specification is confirmed at order.";
+    ? `Finish and fabric shown are representative. Specification is confirmed at order. Warranty: ${cat.warranty_term_months} months. ${TEAR_SHEET_BRAND_LINE}`
+    : `Finish and fabric shown are representative. Specification is confirmed at order. ${TEAR_SHEET_BRAND_LINE}`;
   doc.setFont("helvetica", "italic");
   doc.setFontSize(8);
   const footerLines = doc.splitTextToSize(footerText, contentW) as string[];

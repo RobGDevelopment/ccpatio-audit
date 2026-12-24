@@ -77,8 +77,13 @@ export async function POST(request: Request) {
     }
 
     const result = await sendEcomStatusMessage({
-      wooOrderId,
+      // Server-side Woo order number from the order mirror; never a client-supplied opportunity id.
+      wooOrderId: String(mirror.woo_order_id ?? "").trim() || wooOrderId,
       contactId,
+      // Phase 1: the status custom field is model=opportunity; never taken from the request body.
+      opportunityId: String(mirror.ghl_opportunity_id ?? "").trim() || null,
+      // Null-mirror Opportunity search is scoped by the mirror's contact only, never body.contactId.
+      opportunityLookupContactId: String(mirror.ghl_contact_id ?? "").trim() || null,
       conversationId: body.conversationId,
       channel: body.channel ?? "auto",
       ecommerceStage: mirror.ecommerce_stage,
@@ -114,6 +119,7 @@ export async function POST(request: Request) {
       conversationMessageId: result.conversationMessageId,
       notePosted: result.notePosted,
       customFieldUpdated: result.customFieldUpdated,
+      customFieldSkipReason: result.customFieldSkipReason ?? null,
     });
   } catch (error: unknown) {
     const message =

@@ -4,6 +4,9 @@ import { fileURLToPath } from "node:url";
 
 const nextConfig: NextConfig = {
   serverExternalPackages: ["postgres"],
+  experimental: {
+    authInterrupts: true,
+  },
   turbopack: {
     root: path.dirname(fileURLToPath(import.meta.url)),
   },

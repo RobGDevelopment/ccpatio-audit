@@ -75,8 +75,23 @@ export function asGhlRecord(value: unknown): Record<string, unknown> | null {
 }
 
 export type GhlResult =
-  | { ok: true; body: unknown; locationId: string }
+  | {
+      ok: true;
+      body: unknown;
+      locationId: string;
+      /** Phase 1 F7: `X-RateLimit-Remaining` from GHL when sent (callers may pause on it). */
+      rateLimitRemaining?: number | null;
+    }
   | { ok: false; error: string };
+
+/** Parse GHL's `X-RateLimit-Remaining` (or the daily variant); null when absent/odd. */
+export function readGhlRateLimitRemaining(headers: Headers): number | null {
+  const raw =
+    headers.get("x-ratelimit-remaining") ?? headers.get("x-ratelimit-daily-remaining");
+  if (raw == null || raw.trim() === "") return null;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? n : null;
+}
 
 async function ghlFetch(
   method: "GET" | "POST" | "PUT" | "DELETE",
@@ -151,7 +166,13 @@ async function ghlFetch(
       logStructured("warn", "ghl-request-refused", { method, route, status: response.status });
       return { ok: false, error: `GoHighLevel returned ${response.status}.` };
     }
-    return { ok: true, body, locationId: config.locationId };
+    const rateLimitRemaining = readGhlRateLimitRemaining(response.headers);
+    return {
+      ok: true,
+      body,
+      locationId: config.locationId,
+      ...(rateLimitRemaining != null ? { rateLimitRemaining } : {}),
+    };
   }
 
   // Should never reach here, but satisfy TypeScript.

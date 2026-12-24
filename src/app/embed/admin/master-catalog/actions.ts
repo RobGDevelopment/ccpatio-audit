@@ -13,6 +13,7 @@ import {
   ecommerce_roster_gaps,
   ecommerce_storefront_addons,
   ecommerce_customer_documents,
+  CUSTOMER_DOC_CORE_COLUMNS,
   ecommerce_customer_document_products,
   cad_uploads,
   product_bom,
@@ -77,7 +78,8 @@ import {
   type ConfirmedAsset,
   type VaultAssetView,
 } from "@/server/pim/asset-vault";
-import type { ProductAssetKind } from "@/server/db/schema";
+import type { EcommerceCustomerDocumentCoreRow, ProductAssetKind } from "@/server/db/schema";
+import { insertCustomerDocumentCoreRow } from "@/server/docs/unified-docs-service";
 import { normalizeStoryInput, storyHtmlToPlainText } from "@/server/pim/html-sanitize";
 import {
   requestSeoSuggestion,
@@ -103,6 +105,10 @@ import {
   type HubParentInput,
   type HubVariationInput,
 } from "@/server/woocommerce/woo-catalog-sync";
+import {
+  assertCatalogWriteAllowed,
+  CATALOG_PRACTICE_MESSAGE,
+} from "@/server/catalog/publish-guard";
 import {
   isFinishOrAddonSku,
   isPhase1StorefrontRow,
@@ -224,7 +230,7 @@ import {
 import {
   inferProductArchetype,
   deriveFreightFromBuildDims,
-  preferShipOverLegacyDim,
+  resolveRosterNetDims,
   mirrorBuildDimsToFgcText,
   allowsTableTopSlot,
   parseFgcTextDim,
@@ -242,6 +248,7 @@ import {
   isRemovedStorefrontAddon,
   mergeAssignedAddonsForBulkApply,
   normalizeArchetypeForAddons,
+  mergeFamilyAddonsForSibling,
   normalizeAssignedAddonEntries,
   normalizePricingMode,
   resolveListingStorefrontAddons,
@@ -250,6 +257,7 @@ import {
   type AssignedAddonEntry,
   type StorefrontAddonView,
 } from "@/server/ecommerce/storefront-addons";
+import { isGalleryCuratedByOperator } from "@/server/ecommerce/gallery-curation-pure";
 import {
   sanitizePortalActionError,
   sanitizeReplayPortalError,
@@ -262,10 +270,10 @@ import {
 import { filterSwatchesBySurfaceProfile } from "@/server/ecommerce/storefront-swatches";
 import {
   isPartnerSession,
-  isTrustedLivePushSession,
   redactListingForPartner,
 } from "@/server/ecommerce/partner-portal-access";
 import { upgradeToVerifiedCatalogApprover } from "@/server/staff/staff-auth";
+import { resolveLiveCatalogPushTrust } from "@/server/ecommerce/live-push-trust";
 import {
   CUSTOMER_DOCUMENT_MAX_BYTES,
   filterDocumentsForProduct,
@@ -681,6 +689,8 @@ export interface EcommerceListing {
   /** Parent set links when this SKU is included as a component in a Multi-Piece Set. */
   sectionalMemberLinks?: SectionalMemberLink[];
   galleryImageUrls?: string[];
+  /** Phase 5.1: true when an operator deleted / re-ordered gallery photos in Hub. */
+  galleryCurated?: boolean;
   assignedAddons?: AssignedAddonEntry[];
   /** Storefront launch cohort: `phase_1` | `later` (default later). */
   launchPhase?: "phase_1" | "later" | string | null;
@@ -767,6 +777,7 @@ interface ListingFields {
   model3dUpdatedAt?: Date | null;
   model3dMaterialSlots?: unknown[] | null;
   galleryImageUrls?: string[] | null;
+  operatorLockedFields?: string[] | null;
   assignedAddons?: AssignedAddonEntry[] | null;
   launchPhase?: string | null;
 }
@@ -853,6 +864,7 @@ function toListing(r: ListingFields, factory: FactoryReadiness): EcommerceListin
     sectionalBundle: readSectionalBundleFromListingMeta(r.model3dMaterialSlots),
     sectionalMemberLinks: readSectionalMemberLinksFromListingMeta(r.model3dMaterialSlots),
     galleryImageUrls: Array.isArray(r.galleryImageUrls) ? r.galleryImageUrls : [],
+    galleryCurated: isGalleryCuratedByOperator(r.operatorLockedFields),
     launchPhase:
       r.launchPhase === "phase_1" || r.launchPhase === "later"
         ? r.launchPhase
@@ -1095,6 +1107,8 @@ export async function getEcommerceRoster(
         shipWidthIn: catalog_ship_profiles.width_in,
         shipHeightIn: catalog_ship_profiles.height_in,
         shipWeightLb: catalog_ship_profiles.weight_lb,
+        shipFreightAutoDerived: catalog_ship_profiles.freight_auto_derived,
+        rosterNetWeightLbs: finished_goods_catalog.net_weight_lbs,
         hubNaFields: finished_goods_catalog.na_fields,
         imageUrl: finished_goods_catalog.image_url,
         katanaVariantId: sku_mappings.katana_variant_id,
@@ -1138,6 +1152,7 @@ export async function getEcommerceRoster(
         model3dUpdatedAt: ecommerce_listings.model_3d_updated_at,
         model3dMaterialSlots: ecommerce_listings.model_3d_material_slots,
         galleryImageUrls: ecommerce_listings.gallery_image_urls,
+        operatorLockedFields: ecommerce_listings.operator_locked_fields,
         assignedAddons: ecommerce_listings.assigned_addons,
         launchPhase: ecommerce_listings.launch_phase,
       })
@@ -1198,13 +1213,32 @@ export async function getEcommerceRoster(
   const snaps = await batchCompletenessSnapshots(db, itemsForBatch);
 
   const listings: EcommerceListing[] = rows.map((r, idx) => {
-    // Portal freight (catalog_ship_profiles) wins over legacy FGC text.
-    const listing = toListing({ 
-      ...r, 
-      hubLength: preferShipOverLegacyDim(r.hubLength, r.shipLengthIn),
-      hubDepth: preferShipOverLegacyDim(r.hubDepth, r.shipWidthIn),
-      hubHeight: preferShipOverLegacyDim(r.hubHeight, r.shipHeightIn),
-      hubWeight: preferShipOverLegacyDim(r.hubWeight, r.shipWeightLb),
+    // Phase 0d: hub* dims feed product display, Woo `dimensions` and size labels, so they are
+    // NET. An operator-entered (net) ship profile still wins over legacy FGC text; a crated
+    // (build + 4) profile never reaches the product — build dims, then crate − 4.
+    const netDims = resolveRosterNetDims({
+      legacyLength: r.hubLength,
+      legacyDepth: r.hubDepth,
+      legacyHeight: r.hubHeight,
+      legacyWeight: r.hubWeight,
+      overallWidthIn: r.overallWidthIn,
+      overallDepthIn: r.overallDepthIn,
+      overallHeightIn: r.overallHeightIn,
+      diameterIn: r.diameterIn,
+      netWeightLbs: r.rosterNetWeightLbs,
+      shipLengthIn: r.shipLengthIn,
+      shipWidthIn: r.shipWidthIn,
+      shipHeightIn: r.shipHeightIn,
+      shipWeightLb: r.shipWeightLb,
+      freightAutoDerived: r.shipFreightAutoDerived,
+      globalSku: r.globalSku,
+    });
+    const listing = toListing({
+      ...r,
+      hubLength: netDims.length,
+      hubDepth: netDims.depth,
+      hubHeight: netDims.height,
+      hubWeight: netDims.weight,
       hubNaFields: r.hubNaFields || [],
       isWebVisible: Boolean(r.isWebVisible),
       assemblyRequired: Boolean(r.assemblyRequired)
@@ -3455,6 +3489,8 @@ async function buildHubParentForFamilyPush(input: {
         : null,
     galleryImageUrls: seedGallery.length > 0 ? seedGallery : null,
     preserveExistingImages: !hasHighResMedia,
+    // Phase 5.1: operator deleted / re-ordered gallery photos in Hub → push the exact list.
+    galleryCurated: [seed, ...variationRows].some((r) => r.galleryCurated === true),
     fabricSwatchesJson: filteredSwatches.fabricSwatchesJson,
     powderSwatchesJson: filteredSwatches.powderSwatchesJson,
     dektonSwatchesJson: filteredSwatches.dektonSwatchesJson,
@@ -3613,14 +3649,32 @@ export async function dryRunWooPushForSku(
 export async function pushSkuToWoo(
   globalSku: string,
   embedToken?: string | null,
-  options?: { preserveWebsiteCategories?: boolean },
+  options?: {
+    preserveWebsiteCategories?: boolean;
+    /**
+     * Phase 0a: replace the live WordPress gallery with Hub media. Default false — the
+     * live gallery is preserved unless the operator explicitly asked to overwrite it.
+     */
+    overwriteLegacyMedia?: boolean;
+  },
 ) {
   const session = await resolvePortalSession(embedToken);
   if (!session) return { ok: false as const, error: "Unauthorized embed session." };
+  // Phase 0a Website Push Lock: Practice result before any roster build or Woo I/O.
+  const catalogLock = assertCatalogWriteAllowed();
+  if (!catalogLock.allowed) {
+    return {
+      ok: false as const,
+      practice: true as const,
+      error: CATALOG_PRACTICE_MESSAGE,
+    };
+  }
   // Partners are staging-only unless on the trusted live-push allowlist
   // (Yardi SuperAdmin emails + John's aliases). Handoff-minted SuperAdmin-roster
   // identities (partner_ecommerce claim) stay staging-only — isTrustedLivePushSession.
-  if (isPartnerSession(session) && !isTrustedLivePushSession(session)) {
+  // Phase 5.1 Stage 4 (R1): the 5 named catalog approvers push live once their identity
+  // is verified (Hub login, or a verified Staff Sign-In approver token) — live-push-trust.
+  if (isPartnerSession(session) && !(await resolveLiveCatalogPushTrust(session)).trusted) {
     try {
       const { hydrateWooConnectionFromDb } = await import(
         "@/server/woocommerce/woo-credentials-store"
@@ -3654,7 +3708,12 @@ export async function pushSkuToWoo(
       dryRun: false,
       includeCopy: hasCuratedCopy,
       overrideCategories: options?.preserveWebsiteCategories === false,
+      preserveWpImages: options?.overwriteLegacyMedia !== true,
     });
+    if (result.practice) {
+      // Lock flipped between the entry check and the push: no writeback, no Sentinel scan.
+      return { ok: false as const, practice: true as const, error: CATALOG_PRACTICE_MESSAGE };
+    }
     const updated = await writebackWooProductIds({
       childSkus: built.childSkus,
       productId: result.productId,
@@ -3689,6 +3748,10 @@ export async function pushSkuToWoo(
     };
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : "Woo push failed";
+    if (error instanceof Error && error.name === "CatalogPracticeModeError") {
+      // Chokepoint refusal is Practice, not a sync failure: leave the Hub sync status alone.
+      return { ok: false as const, practice: true as const, error: CATALOG_PRACTICE_MESSAGE };
+    }
     await writebackWooProductIds({
       childSkus: built.childSkus,
       productId: null,
@@ -3699,15 +3762,19 @@ export async function pushSkuToWoo(
   }
 }
 
-export async function syncApprovedToWoo(skus: string[]) {
-  const session = await getPimSession();
+export async function syncApprovedToWoo(skus: string[], embedToken?: string | null) {
+  // Phase 5.1: resolve (and forward) the caller's verified embed session.
+  const session = await getPimSession(embedToken ?? undefined);
   if (!session) return { ok: false as const, error: "Unauthorized embed session." };
+  if (!assertCatalogWriteAllowed().allowed) {
+    return { ok: false as const, practice: true as const, error: CATALOG_PRACTICE_MESSAGE };
+  }
   // One store-units fetch per sync invocation; parents at concurrency 4.
   resetWooStoreUnitsMemo();
   await fetchWooStoreUnits().catch(() => undefined);
   const unique = [...new Set(skus.map((s) => s.trim()).filter(Boolean))];
   const results = await mapWithConcurrency(unique, 4, async (sku) => {
-    const pushed = await pushSkuToWoo(sku);
+    const pushed = await pushSkuToWoo(sku, embedToken ?? null);
     return {
       sku,
       ok: pushed.ok,
@@ -5678,6 +5745,9 @@ export async function syncProduct3dToWoo(
 ): Promise<{ ok: true; globalSku: string; productId?: string | null } | { ok: false; error: string }> {
   const session = await getPimSession();
   if (!session) return { ok: false, error: "Unauthorized embed session." };
+  if (!assertCatalogWriteAllowed().allowed) {
+    return { ok: false, error: CATALOG_PRACTICE_MESSAGE };
+  }
   const slots = await getProduct3dSlots(wooSkuOrGlobalSku);
   if (!slots.ok) return slots;
   if (!slots.slots.glbUrl) {
@@ -6856,7 +6926,14 @@ export async function savePortalProductDetail(input: {
                 ? (sib.assignedAddons as AssignedAddonEntry[])
                 : [],
             );
-            if (hasAddonPriceOverrideMutation(sibBeforeAddons, nextNormalizedAddons)) {
+            // Phase 5.1: evaluate against the sibling's OWN merged-after state
+            // (its existing overrides carried forward), never the primary's raw list.
+            const sibMergedAfter = mergeFamilyAddonsForSibling({
+              primaryBefore: beforePrimaryAddons,
+              primaryAfter: nextNormalizedAddons,
+              siblingBefore: sibBeforeAddons,
+            });
+            if (hasAddonPriceOverrideMutation(sibBeforeAddons, sibMergedAfter)) {
               anyAddonPriceOverrideMutation = true;
               break;
             }
@@ -7428,9 +7505,17 @@ export async function savePortalProductDetail(input: {
             );
           }
           if (shouldSyncFamilyAddons) {
-            sibPatch.assigned_addons = normalizeAssignedAddonEntries(
-              safeInput.assignedAddons ?? [],
-            );
+            // Phase 5.1: carry each sibling's own priceOverride forward for SKUs whose
+            // primary override this save did not change (matches the pre-write guard).
+            sibPatch.assigned_addons = mergeFamilyAddonsForSibling({
+              primaryBefore: Array.isArray(row.assignedAddons)
+                ? (row.assignedAddons as AssignedAddonEntry[])
+                : [],
+              primaryAfter: safeInput.assignedAddons ?? [],
+              siblingBefore: Array.isArray(sib.assignedAddons)
+                ? (sib.assignedAddons as AssignedAddonEntry[])
+                : [],
+            });
           }
           await db
             .update(ecommerce_listings)
@@ -7521,6 +7606,10 @@ export async function savePortalProductDetail(input: {
     revalidatePath("/embed/admin/master-catalog");
     revalidatePath("/embed/admin/showroom");
     revalidatePath("/partner/primeview-handoff");
+    {
+      const { bustWooPullFeedCache } = await import("@/server/ecommerce/pull-feed-cache-bust");
+      await bustWooPullFeedCache();
+    }
     return responseVersion !== undefined ? { ok: true, version: responseVersion } : { ok: true };
   } catch (error: unknown) {
     return {
@@ -8009,6 +8098,13 @@ const DEFAULT_FAMILY_CHUNK_LIMIT = 8;
 const FAMILY_PUSH_CONCURRENCY = 3;
 const FINISH_MANIFEST_CHUNK_LIMIT = 15;
 
+/** Phase 0a: structured per-family push failure (no longer swallowed into a counter). */
+export type StagingPushFamilyFailure = {
+  familyTitle: string;
+  seedSku: string | null;
+  error: string;
+};
+
 /** Staging push under DOWNSTREAM_MUTATIONS / WOO_LEDGER_MODE guardrails (never flips env).
  *  confirmLiveCatalogPush authorizes storefront catalog/swatch writes without unlocking
  *  Katana/QBO/Clover financial mutations.
@@ -8052,6 +8148,10 @@ export async function runPortalStagingPush(input: {
       preview?: unknown;
       overwrite_legacy_media?: boolean;
       wooPreflight?: { ok: boolean; httpStatus?: number; host?: string; reason?: string };
+      /** Phase 0a: true when the Website Push Lock kept this run simulated. */
+      practice?: boolean;
+      /** Phase 0a: one entry per family/product that did not push, with the reason. */
+      failures: StagingPushFamilyFailure[];
     }
   | { ok: false; error: string }
 > {
@@ -8059,9 +8159,13 @@ export async function runPortalStagingPush(input: {
   if (!session && !input.authorizedByApiRoute) {
     return { ok: false, error: "Unauthorized embed session." };
   }
+  const practice = !assertCatalogWriteAllowed().allowed;
+  const failures: StagingPushFamilyFailure[] = [];
+  // Phase 5.1 Stage 4 (R1): verified named catalog approvers are not Staging-only.
+  const partnerFlag =
+    input.partnerSession === true || (session ? isPartnerSession(session) : false);
   const isPartnerCaller =
-    (input.partnerSession === true || (session ? isPartnerSession(session) : false)) &&
-    !isTrustedLivePushSession(session);
+    partnerFlag && !(await resolveLiveCatalogPushTrust(session)).trusted;
 
   const guard = stagingPushGuardrailMessage({
     confirmLiveCatalogPush: input.confirmLiveCatalogPush === true,
@@ -8305,7 +8409,12 @@ export async function runPortalStagingPush(input: {
               },
             });
             return true;
-          } catch {
+          } catch (err) {
+            failures.push({
+              familyTitle: product.name ?? anchorSku,
+              seedSku: anchorSku || null,
+              error: err instanceof Error ? err.message : String(err),
+            });
             return false;
           }
         });
@@ -8353,6 +8462,8 @@ export async function runPortalStagingPush(input: {
           summary,
           overwrite_legacy_media: overwriteLegacy,
           wooPreflight,
+          practice,
+          failures,
           preview: {
             kind: "swatches_scales",
             finishCount: finishes.length,
@@ -8392,6 +8503,8 @@ export async function runPortalStagingPush(input: {
       summary,
       overwrite_legacy_media: overwriteLegacy,
       wooPreflight,
+      practice,
+      failures,
       preview: {
         kind: "swatches_scales",
         finishCount: finishes.length,
@@ -8482,8 +8595,14 @@ export async function runPortalStagingPush(input: {
     if (mutationMode === "simulated") {
       if (sampleSku) {
         const dry = await dryRunWooPushForSku(sampleSku, input.embedToken);
-        if (!dry.ok) skippedMissing += 1;
-        else samplePreview = dry;
+        if (!dry.ok) {
+          skippedMissing += 1;
+          failures.push({
+            familyTitle: chunk[0]?.familyTitle ?? sampleSku,
+            seedSku: sampleSku,
+            error: dry.error,
+          });
+        } else samplePreview = dry;
       }
     } else {
       resetWooStoreUnitsMemo();
@@ -8493,9 +8612,21 @@ export async function runPortalStagingPush(input: {
         FAMILY_PUSH_CONCURRENCY,
         async (card) => {
           const seedSku = card.children[0]?.globalSku;
-          if (!seedSku) return { ok: false as const, updated: 0 };
-          const live = await pushSkuToWoo(seedSku, input.embedToken);
-          if (!live.ok) return { ok: false as const, updated: 0 };
+          if (!seedSku) {
+            failures.push({
+              familyTitle: card.familyTitle,
+              seedSku: null,
+              error: "Family has no child SKU to push.",
+            });
+            return { ok: false as const, updated: 0 };
+          }
+          const live = await pushSkuToWoo(seedSku, input.embedToken, {
+            overwriteLegacyMedia: overwriteLegacy,
+          });
+          if (!live.ok) {
+            failures.push({ familyTitle: card.familyTitle, seedSku, error: live.error });
+            return { ok: false as const, updated: 0 };
+          }
           return {
             ok: true as const,
             updated: "updatedWooProductIds" in live ? live.updatedWooProductIds ?? 0 : 0,
@@ -8538,6 +8669,8 @@ export async function runPortalStagingPush(input: {
     summary,
     overwrite_legacy_media: overwriteLegacy,
     wooPreflight,
+    practice,
+    failures,
     preview: {
       batch: true,
       summary,
@@ -10604,7 +10737,8 @@ export async function applyAddonToArchetypeProductsAction(input: {
 /* ───────────────────── Customer product documents ───────────────────── */
 
 function toCustomerDocumentRecord(
-  row: typeof ecommerce_customer_documents.$inferSelect,
+  // 0071 core columns only (pre-0097 safe; ADR-2c.3 / Phase 4 Stage 4 R1).
+  row: EcommerceCustomerDocumentCoreRow,
   assignedSkus: string[],
 ): CustomerDocumentRecord {
   return {
@@ -10632,7 +10766,7 @@ async function loadCustomerDocumentRecords(
 ): Promise<CustomerDocumentRecord[]> {
   const [docs, links] = await Promise.all([
     db
-      .select()
+      .select(CUSTOMER_DOC_CORE_COLUMNS)
       .from(ecommerce_customer_documents)
       .orderBy(
         asc(ecommerce_customer_documents.sort_order),
@@ -10831,27 +10965,24 @@ export async function confirmCustomerDocumentUploadAction(input: {
 
   try {
     const db = getDb();
-    const [saved] = await db
-      .insert(ecommerce_customer_documents)
-      .values({
-        id: documentId,
-        title,
-        document_type: documentType,
-        storage_path: storagePath,
-        original_filename: originalFilename,
-        content_type: "application/pdf",
-        byte_size: byteSize,
-        sort_order:
-          input.sortOrder != null && Number.isFinite(Number(input.sortOrder))
-            ? Math.floor(Number(input.sortOrder))
-            : 0,
-        is_published: input.isPublished !== false,
-        applicable_tags: tags,
-        applicable_categories: categories,
-        created_by: session.email,
-        updated_at: new Date(),
-      })
-      .returning();
+    // Core-column insert: never names a 0097 column, so it works before and after 0097.
+    const saved = await insertCustomerDocumentCoreRow(db, {
+      id: documentId,
+      title,
+      documentType,
+      storagePath,
+      originalFilename,
+      contentType: "application/pdf",
+      byteSize,
+      sortOrder:
+        input.sortOrder != null && Number.isFinite(Number(input.sortOrder))
+          ? Math.floor(Number(input.sortOrder))
+          : 0,
+      isPublished: input.isPublished !== false,
+      applicableTags: tags,
+      applicableCategories: categories,
+      createdBy: session.email,
+    });
 
     if (!saved) return { ok: false, error: "Failed to save document metadata." };
 
@@ -10895,7 +11026,7 @@ export async function updateCustomerDocumentAction(input: {
   try {
     const db = getDb();
     const [existing] = await db
-      .select()
+      .select({ id: ecommerce_customer_documents.id })
       .from(ecommerce_customer_documents)
       .where(eq(ecommerce_customer_documents.id, documentId))
       .limit(1);
@@ -10935,7 +11066,7 @@ export async function updateCustomerDocumentAction(input: {
       .update(ecommerce_customer_documents)
       .set(patch)
       .where(eq(ecommerce_customer_documents.id, documentId))
-      .returning();
+      .returning(CUSTOMER_DOC_CORE_COLUMNS);
     if (!saved) return { ok: false, error: "Failed to update document." };
 
     const links = await db

@@ -332,7 +332,7 @@ describe("Strike L — WS2: 24/7 Autonomous Zero-Touch Katana Sync & Lock Self-H
     expect(webhookSrc).not.toContain("@/lib/katana");
 
     expect(SHOWROOM_SYNC_LOCK_TTL_MS).toBe(3 * 60 * 1000);
-    expect(HUB_SYNC_FRESH_MS).toBe(45 * 60 * 1000);
+    expect(HUB_SYNC_FRESH_MS).toBe(195 * 60 * 1000); // Phase 1 F6: 180m cron + 15m grace
 
     const nowMs = Date.now();
     expect(
@@ -649,8 +649,13 @@ describe("Strike L — WS3: Catalog, BOM, Swatches, Variation Batch Safety, Plug
       { weightUnit: "lb", dimensionUnit: "in" },
       { includeCopy: false },
     );
-    // Preserves 3-image WP gallery because Hub only had 1 thumbnail
-    expect(built.product.images).toBeUndefined();
+    // Phase 5.1: a single Hub hero replaces only slot 0 — the other WP gallery
+    // attachments are preserved by id (the hero is no longer dropped).
+    expect(built.product.images).toEqual([
+      { src: "https://cdn.example.com/single-thumb.jpg" },
+      { id: 2 },
+      { id: 3 },
+    ]);
     expect(built.variationBatch.update).toHaveLength(1);
     expect(built.variationBatch.update[0]).toMatchObject({
       id: 901,
