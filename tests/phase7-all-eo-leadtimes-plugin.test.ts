@@ -57,6 +57,7 @@ import { buildSurgicalWooPayload, type HubParentInput } from "../src/server/wooc
 import {
   buildCcpatioHubShippingPhp,
   buildCcpatioHubShippingZip,
+  CCPATIO_INLINE_NO_OPTIMIZE_ATTRS,
   CCPATIO_HUB_SHIPPING_README,
   HUB_SHIPPING_ASSET_VER,
   HUB_SHIPPING_PLUGIN_VERSION,
@@ -64,6 +65,7 @@ import {
   hubShippingZipContainsPhp,
 } from "../src/server/shipping/woo-shipping-plugin-zip";
 import * as clientVersion from "../src/server/shipping/hub-shipping-plugin-version";
+import { JSDOM } from "jsdom";
 
 const ROOT = join(__dirname, "..");
 const read = (rel: string) => readFileSync(join(ROOT, rel), "utf8");
@@ -744,6 +746,189 @@ describe("Phase 7 · WordPress plugin v1.8.23", () => {
     });
     const removed = diff.split("\n").filter((l) => l.startsWith("-") && !l.startsWith("---"));
     for (const line of removed) expect(line, line.slice(0, 120)).toMatch(/1\.8\.22/);
+  });
+});
+
+/* ---------------------------------------------------------------- Elementor lead-time fallback + llms init hook */
+
+function leadTimeFallbackFn(): string {
+  const start = php.indexOf("function ccpatio_hub_render_lead_time_badge_fallback()");
+  expect(start).toBeGreaterThan(-1);
+  return php.slice(start, php.indexOf("\n}\n", start));
+}
+
+function leadTimeMountJs(): string {
+  const fn = leadTimeFallbackFn();
+  const start = fn.indexOf('echo \'<script id="ccpatio-hub-lead-time-mount"');
+  const endMarker = "'})();</script>'";
+  const end = fn.indexOf(endMarker, start);
+  expect(start).toBeGreaterThan(-1);
+  expect(end).toBeGreaterThan(start);
+  return unquotePhpSingles(fn.slice(start, end + endMarker.length))
+    .replace(/^<script[^>]*>/, "")
+    .replace(/<\/script>$/, "");
+}
+
+const escHtml = (s: string) =>
+  s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
+
+/** The hidden fallback <p> exactly as the PHP echoes it, with esc_html / esc_attr applied to the inputs. */
+function renderFallbackP(label: string, min = 30, max = 40): string {
+  const line = leadTimeFallbackFn()
+    .split("\n")
+    .find((l) => l.includes('echo \'<p class="ccpatio-hub-lead-time" data-ccpatio-lead-time-fallback="1" hidden'));
+  expect(line).toBeDefined();
+  const filled = line!
+    .replace("' . esc_attr( (string) $min ) . '", String(min))
+    .replace("' . esc_attr( (string) $max ) . '", String(max))
+    .replace("' . esc_html( $label ) . '", escHtml(label));
+  return unquotePhpSingles(filled);
+}
+
+/** JSDOM has no layout: model visibility as "not inside [hidden] or .test-hidden". */
+function mountDom(body: string, label = "Built to order in 6–8 weeks") {
+  const html = `<!doctype html><html><body>${body}${renderFallbackP(label)}</body></html>`;
+  const dom = new JSDOM(html, { runScripts: "outside-only", url: "https://www.ccpatio.com/product/bravada-sofa/" });
+  const w = dom.window as unknown as Window & typeof globalThis & { eval: (src: string) => unknown };
+  w.HTMLElement.prototype.getClientRects = function (this: HTMLElement) {
+    return (this.closest("[hidden],.test-hidden") ? [] : [{ width: 1, height: 1 }]) as unknown as DOMRectList;
+  };
+  const errors: string[] = [];
+  w.addEventListener("error", (e) => errors.push(String((e as ErrorEvent).message)));
+  const run = () => {
+    try {
+      w.eval(leadTimeMountJs());
+    } catch (e) {
+      errors.push(String(e));
+    }
+  };
+  return { w, doc: w.document, errors, run };
+}
+
+const ELEMENTOR_PDP = `
+  <header class="elementor-location-header"><div class="elementor-menu-cart"><span class="price">$9.00</span></div>
+    <div class="product-item__price">Header promo $1</div></header>
+  <div class="widget_shopping_cart"><div class="summary"><p class="price">$2.00</p></div></div>
+  <div class="elementor elementor-location-single"><div class="product-right-column">
+    <div class="product__item-title"><h1 class="product_title">Bravada Sofa</h1></div>
+    <div class="elementor-widget-woocommerce-product-price js-product-price-source test-hidden"><p class="price">$4,015.00</p></div>
+    <div class="product-item__price elementor-widget-heading" id="body-price"><p>Starting at $4,015.00</p></div>
+    <div class="product__item-add-to-cart"><form class="variations_form cart"><div class="wapf-product-totals"><span class="price">$0.00</span></div></form></div>
+  </div></div>`;
+
+describe("Phase 7 · v1.8.23 Elementor lead-time badge fallback + llms init hook", () => {
+  it("fallback is gated on is_product, non-showroom mode and a non-empty label, and escapes the label", () => {
+    const fn = leadTimeFallbackFn();
+    expect(php).toContain("add_action( 'wp_footer', function(){ ccpatio_hub_try_action( 'ccpatio_hub_render_lead_time_badge_fallback' ); }, 40 );");
+    expect(fn).toContain("! function_exists( 'is_product' ) || ! is_product()");
+    expect(fn).toContain("'showroom_inquiry' === ccpatio_hub_product_commerce_mode( $product_id )");
+    expect(fn).toMatch(/if \( '' === \$label \) \{\n\s+return;/);
+    expect(fn).toContain("esc_html( $label )");
+    expect(fn).not.toMatch(/echo[^;]*\$raw/);
+    // The standard-template summary badge is still hooked unchanged.
+    expect(php).toContain("add_action( 'woocommerce_single_product_summary', function(){ ccpatio_hub_try_action( 'ccpatio_hub_render_lead_time_badge' ); }, 25 );");
+    expect(renderFallbackP("A <b>&</b>")).toContain(">A &lt;b&gt;&amp;&lt;/b&gt;</p>");
+  });
+
+  it("mount script carries the no-optimize attrs, zero w3d-viewer tokens and zero control characters", () => {
+    const fn = leadTimeFallbackFn();
+    expect(fn).toContain(`<script id="ccpatio-hub-lead-time-mount"${CCPATIO_INLINE_NO_OPTIMIZE_ATTRS}>(function(){`);
+    const js = leadTimeMountJs();
+    expect(js.length).toBeGreaterThan(400);
+    expect(js).not.toMatch(/w3d-viewer/i);
+    // eslint-disable-next-line no-control-regex -- asserting the absence of control characters
+    expect(js).not.toMatch(/[\u0000-\u001f\u007f]/);
+    expect(phpBalance(js)).toEqual({ curly: 0, paren: 0, square: 0 });
+    expect(() => new Function(js)).not.toThrow();
+  });
+
+  it("leaves no duplicate when the summary hook already rendered a visible badge", () => {
+    const { doc, errors, run } = mountDom(
+      `<div class="summary"><p class="price">$10</p><p class="ccpatio-hub-lead-time" data-min-days="30" data-max-days="40">Built to order in 6–8 weeks</p><form class="cart"></form></div>`,
+    );
+    run();
+    run();
+    const badges = doc.querySelectorAll(".ccpatio-hub-lead-time");
+    expect(badges).toHaveLength(1);
+    expect(badges[0]!.hasAttribute("data-ccpatio-lead-time-fallback")).toBe(false);
+    expect(doc.querySelector("[data-ccpatio-lead-time-fallback]")).toBeNull();
+    expect(errors).toEqual([]);
+  });
+
+  it("mounts directly under the visible Elementor price widget when the summary hook was skipped", () => {
+    const { doc, errors, run } = mountDom(ELEMENTOR_PDP);
+    run();
+    const badges = doc.querySelectorAll(".ccpatio-hub-lead-time");
+    expect(badges).toHaveLength(1);
+    const badge = badges[0] as HTMLElement;
+    expect(badge.hidden).toBe(false);
+    expect(badge.getAttribute("data-ccpatio-lead-time-mounted")).toBe("1");
+    expect(badge.textContent).toBe("Built to order in 6–8 weeks");
+    expect(doc.getElementById("body-price")!.nextElementSibling).toBe(badge);
+    // Idempotent: later DOMContentLoaded / load passes never move or clone it.
+    run();
+    run();
+    expect(doc.querySelectorAll(".ccpatio-hub-lead-time")).toHaveLength(1);
+    expect(doc.getElementById("body-price")!.nextElementSibling).toBe(badge);
+    expect(errors).toEqual([]);
+  });
+
+  it("uses the Woo price widget or .summary .price when visible, and form.cart only as a last resort", () => {
+    const widget = mountDom(
+      `<div class="elementor-location-single"><div class="elementor-widget-woocommerce-product-price" id="w"><p class="price">$5</p></div><form class="cart"></form></div>`,
+    );
+    widget.run();
+    expect(widget.doc.getElementById("w")!.nextElementSibling!.className).toBe("ccpatio-hub-lead-time");
+    const summary = mountDom(`<div class="summary"><p class="price" id="sp">$5</p><form class="cart"></form></div>`);
+    summary.run();
+    expect(summary.doc.getElementById("sp")!.nextElementSibling!.className).toBe("ccpatio-hub-lead-time");
+    const formOnly = mountDom(`<div class="elementor-location-single"><form class="cart" id="f"></form></div>`);
+    formOnly.run();
+    const fb = formOnly.doc.querySelector(".ccpatio-hub-lead-time") as HTMLElement;
+    expect(fb.nextElementSibling!.id).toBe("f");
+    expect(fb.hidden).toBe(false);
+    for (const t of [widget, summary, formOnly]) expect(t.errors).toEqual([]);
+  });
+
+  it("ignores header, mini-cart, menu-cart and WAPF totals prices", () => {
+    const { doc, errors, run } = mountDom(
+      `<header><div class="product-item__price" id="h1">$1</div></header>
+       <div class="elementor-location-header"><div class="elementor-widget-woocommerce-product-price">$2</div></div>
+       <div class="elementor-menu-cart"><div class="summary"><p class="price">$3</p></div></div>
+       <div class="widget_shopping_cart"><div class="product-item__price">$4</div></div>
+       <div class="elementor-location-single"><form class="cart" id="f"><div class="wapf-product-totals"><div class="summary"><span class="price">$0</span></div></div></form></div>`,
+    );
+    run();
+    const fb = doc.querySelector(".ccpatio-hub-lead-time") as HTMLElement;
+    expect(fb.closest("header,.elementor-location-header,.elementor-menu-cart,.widget_shopping_cart,.wapf-product-totals")).toBeNull();
+    expect(fb.nextElementSibling!.id).toBe("f");
+    expect(errors).toEqual([]);
+  });
+
+  it("is a no-op without an anchor and never throws when elements are missing", () => {
+    const { doc, errors, run } = mountDom(`<header><div class="product-item__price">$1</div><form class="cart"></form></header>`);
+    run();
+    const fb = doc.querySelector(".ccpatio-hub-lead-time") as HTMLElement;
+    expect(fb.hidden).toBe(true);
+    expect(fb.hasAttribute("data-ccpatio-lead-time-mounted")).toBe(false);
+    expect(fb.parentElement).toBe(doc.body);
+    expect(doc.body.lastElementChild).toBe(fb);
+    // No fallback node at all: still silent.
+    fb.remove();
+    run();
+    expect(errors).toEqual([]);
+  });
+
+  it("llms proxy is also hooked on init priority 0 with a run-once guard before the switch check", () => {
+    expect(php).toContain("add_action( 'parse_request', function(){ ccpatio_hub_try_action( 'ccpatio_hub_v1823_llms_proxy' ); }, 0 );");
+    expect(php).toContain("add_action( 'init', function(){ ccpatio_hub_try_action( 'ccpatio_hub_v1823_llms_proxy' ); }, 0 );");
+    const start = php.indexOf("function ccpatio_hub_v1823_llms_proxy()");
+    const fn = php.slice(start, php.indexOf("\n}\n", start));
+    const guard = fn.indexOf("static $ccpatio_hub_llms_ran = false;");
+    expect(guard).toBeGreaterThan(-1);
+    expect(fn).toContain("if ( $ccpatio_hub_llms_ran ) {\n                return;\n        }\n        $ccpatio_hub_llms_ran = true;");
+    expect(guard).toBeLessThan(fn.indexOf("ccpatio_hub_v1823_switch_on( 'ccpatio_hub_llms_proxy' )"));
+    expect(php.split("ccpatio_hub_try_action( 'ccpatio_hub_v1823_llms_proxy' )").length - 1).toBe(2);
   });
 });
 

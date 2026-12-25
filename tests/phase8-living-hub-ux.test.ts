@@ -461,8 +461,16 @@ describe("Phase 8 · Sync & Health live actions zone and preserved hooks", () =>
 describe("Phase 8 · zero-touch vault and hygiene vs the Phase 7 seal", () => {
   const git = (args: string[]) => execFileSync("git", args, { cwd: ROOT, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
 
-  it("the WordPress plugin builder stays at v1.8.23 exactly as sealed", () => {
-    expect(git(["diff", "--name-only", PHASE7_SEAL, "--", "src/server/shipping/woo-shipping-plugin-zip.ts"]).trim()).toBe("");
+  it("the WordPress plugin builder stays at v1.8.23 as sealed (only the additive Elementor badge + llms init fix)", () => {
+    // The v1.8.23 Elementor lead-time fallback and the llms init/0 hook were added after the seal,
+    // before upload. They are additive: no sealed line is removed or rewritten and the pins hold.
+    const diff = git(["diff", "--unified=0", PHASE7_SEAL, "--", "src/server/shipping/woo-shipping-plugin-zip.ts"]);
+    const removed = diff.split("\n").filter((l) => l.startsWith("-") && !l.startsWith("---"));
+    expect(removed).toEqual([]);
+    const added = diff.split("\n").filter((l) => l.startsWith("+") && !l.startsWith("+++"));
+    expect(added.some((l) => /1\.8\.2[4-9]/.test(l))).toBe(false);
+    expect(added.join("\n")).toContain("ccpatio_hub_render_lead_time_badge_fallback");
+    expect(added.join("\n")).toContain("add_action( 'init', function(){ ccpatio_hub_try_action( 'ccpatio_hub_v1823_llms_proxy' ); }, 0 );");
   });
 
   it("vault, proxy, anvil-config, orders, package files, schema and migrations are untouched", () => {
