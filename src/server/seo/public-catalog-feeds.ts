@@ -14,14 +14,24 @@
  * are emitted only when that profile really is crated. A crated size is never used as a net size.
  * Stand-in 3D models are never emitted at all (this phase publishes no 3D fields).
  *
- * Brand boundary: customer output says "CC Patio" (or the curated 3P `vendor_name`) and never an
+ * Brand boundary: customer output says "CC Patio" (or the curated 3P `vendor_name`, normalised by
+ * `normalizePublicVendorBrandName` so every "Tenjam Baja ..." spelling prints "Tenjam") and never an
  * internal staff-platform term; this module does not import the internal brand config.
+ *
+ * Phase 7 strict live gate (Workstream 3): a row is published only when it is live on
+ * www.ccpatio.com (`launch_phase = phase_1`). A former showroom / holding item reaches the feeds
+ * only after it is complete, Mia-certified (`ecommerce_listings.mia_approval_status = approved`)
+ * and pushed live from the Hub, because that successful live push promotes it to `phase_1`
+ * (`promoteHoldingListingsAfterLivePush`). Stage 4 QC: a holding row is never published on its
+ * Woo id + `channel_sync` success alone; that row may come from an older showroom push.
+ * Lead times (Workstream 2) come from `resolveLeadTime` (Lead-Time Studio rules, else defaults).
  * Zero network egress: Postgres only.
  */
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { getDb } from "@/server/db/client";
 import {
   catalog_ship_profiles,
+  channel_sync,
   ecommerce_listings,
   finished_goods_catalog,
   hub_attribution_shadow_log,
@@ -36,8 +46,17 @@ import {
   type ReviewBucket,
 } from "@/server/ecommerce/catalog-review-queue";
 import { isPhase1Launch } from "@/server/ecommerce/launch-phase";
+import {
+  DEFAULT_LEAD_TIMES,
+  formatBusinessDays,
+  familyRuleSkuAmong,
+  resolveLeadTime,
+  resolveLeadTimeOriginKind,
+  type LeadTimeOriginKind,
+  type LeadTimeRuleIndex,
+} from "@/server/ecommerce/lead-time-rules-pure";
+import { loadLeadTimeRules } from "@/server/ecommerce/lead-time-service";
 import { describeRosterLoadFailure } from "@/server/ecommerce/roster-load-error";
-import { resolveEcomDefaultLeadTimeDays } from "@/server/ghl/ecom-order-upsert";
 import { M_COPY } from "@/lib/m/m-copy";
 import {
   ALL_EO_SENTINEL_CHECK_CODES,
@@ -54,8 +73,12 @@ import {
   type AllEoMode,
   type PublicCatalogItem,
   type PublicDims,
+  type PublicLeadTime,
 } from "@/server/seo/all-eo-entity-graph";
 import { probeAttributionTable } from "@/server/ghl/first-touch-attribution";
+import { containsBannedBrandTerm, normalizePublicVendorBrandName } from "@/server/seo/public-vendor-brand";
+
+export { containsBannedBrandTerm, normalizePublicVendorBrandName };
 
 /* -------------------------------------------------------------------------- */
 /* Constants                                                                  */
@@ -73,8 +96,8 @@ export const FEED_BLOCKING_REVIEW_BUCKETS: readonly ReviewBucket[] = [
 ];
 
 /**
- * Per-brand Merchant handling times (business days). Empty until Kian signs off a map in the PR
- * (ADR-6.4); every brand then uses the default derived from the Hub lead time.
+ * Per-brand Merchant handling time overrides (business days), keyed by public brand. Empty: Phase 7
+ * moved per-brand windows to Lead-Time Studio (`catalog_lead_time_rules` scope `vendor`).
  */
 export const MERCHANT_HANDLING_BUSINESS_DAYS: Readonly<Record<string, { min: number; max: number }>> = {};
 
@@ -105,15 +128,6 @@ export interface FeedExclusion {
   reason: FeedExclusionReason;
 }
 
-/** Terms that must never reach customer output (kept local: this module never imports the staff brand file). */
-const BANNED_CUSTOMER_TERMS = ["Anvil", "GB Industries"] as const;
-
-export function containsBannedBrandTerm(text: string): boolean {
-  return BANNED_CUSTOMER_TERMS.some((term) =>
-    new RegExp(`\\b${term.replace(/\s+/g, "\\s+")}\\b`, "i").test(text ?? ""),
-  );
-}
-
 const CANARY_TITLE_PATTERN = /DO NOT (PURCHASE|BUILD)/i;
 
 /** Internal test / canary listings (`CANARY-*` SKUs or "DO NOT PURCHASE / DO NOT BUILD" titles). */
@@ -122,14 +136,29 @@ export function isInternalTestSku(sku: string, titles: readonly (string | null |
   return titles.some((t) => CANARY_TITLE_PATTERN.test(t ?? ""));
 }
 
+/**
+ * Default Merchant handling window (business days). Phase 7: in-house CC Patio builds are 30–40
+ * business days (never 20); third-party brands are 20. A brand argument means a third-party item
+ * unless `origin` says otherwise. `env` is kept for call-site compatibility and no longer read:
+ * the order-side `ECOM_DEFAULT_LEAD_TIME_DAYS` must not shorten a public build window.
+ */
 export function merchantHandlingDays(
-  env: Record<string, string | undefined> = process.env,
+  _env: Record<string, string | undefined> = process.env,
   brandKey?: string | null,
+  origin?: LeadTimeOriginKind,
 ): { min: number; max: number } {
-  const override = brandKey ? MERCHANT_HANDLING_BUSINESS_DAYS[brandKey] : undefined;
+  const override = brandKey ? MERCHANT_HANDLING_BUSINESS_DAYS[normalizePublicVendorBrandName(brandKey)] : undefined;
   if (override) return override;
-  const max = Math.ceil((resolveEcomDefaultLeadTimeDays(env) * 5) / 7);
-  return { min: max, max };
+  const kind: LeadTimeOriginKind = origin ?? (brandKey ? "third_party" : "in_house");
+  const d = DEFAULT_LEAD_TIMES[kind];
+  return { min: d.minBusinessDays, max: d.maxBusinessDays };
+}
+
+/** The resolved lead time of a public item (falls back to the origin default). */
+export function itemLeadTime(item: PublicCatalogItem): PublicLeadTime {
+  if (item.leadTime) return item.leadTime;
+  const kind: LeadTimeOriginKind = item.isThirdParty ? "third_party" : "in_house";
+  return { ...DEFAULT_LEAD_TIMES[kind], originKind: kind };
 }
 
 /* -------------------------------------------------------------------------- */
@@ -217,6 +246,16 @@ export interface PublicCatalogRow {
   wooProductId: string | null;
   vendorName: string | null;
   fgcImageUrl: string | null;
+  /** Phase 7: Mia certification (`ecommerce_listings.mia_approval_status`). */
+  miaApprovalStatus?: string | null;
+  /** Phase 7: last Hub → Woo push result (`channel_sync` woocommerce `status`). */
+  wooSyncStatus?: string | null;
+  /** Phase 7: when that push result was recorded (`channel_sync.updated_at`). */
+  wooSyncedAt?: Date | string | null;
+  /** Phase 7: `sku_mappings.product_origin` (`manufactured` | `third_party`). */
+  productOrigin?: string | null;
+  /** Phase 7: Hub `.glb` (counts as Hi-Res media for the certified-holding path). */
+  model3dGlbUrl?: string | null;
   legacyLength: string | null;
   legacyDepth: string | null;
   legacyHeight: string | null;
@@ -245,6 +284,29 @@ function parseFaqs(raw: unknown): Array<{ question: string; answer: string }> {
   return out;
 }
 
+export type PublicFeedPath = "live_on_website";
+
+/**
+ * A former showroom / holding row that Mia certified and that has a mapped Woo product id plus a
+ * successful woocommerce `channel_sync` row. Stage 4 QC: reported only ("awaiting promotion"),
+ * never published by itself: the `channel_sync` success may come from an older showroom push, so
+ * the row goes public only once a live Hub push promotes it to `phase_1`.
+ */
+export function isCertifiedPushedHolding(
+  row: Pick<PublicCatalogRow, "miaApprovalStatus" | "wooProductId" | "wooSyncStatus" | "wooSyncedAt">,
+): boolean {
+  const mia = String(row.miaApprovalStatus ?? "").trim().toLowerCase() === "approved";
+  const wooId = Number(String(row.wooProductId ?? "").trim());
+  const mapped = Number.isInteger(wooId) && wooId > 0;
+  const synced = String(row.wooSyncStatus ?? "").trim().toLowerCase() === "success" && row.wooSyncedAt != null;
+  return mia && mapped && synced;
+}
+
+/** Which publish condition a row meets before data checks (null = not live on the website yet). */
+export function publicFeedPath(row: PublicCatalogRow): PublicFeedPath | null {
+  return isPhase1Launch(row.launchPhase) ? "live_on_website" : null;
+}
+
 export interface BuiltPublicItem {
   item: PublicCatalogItem | null;
   exclusion: FeedExclusion | null;
@@ -255,6 +317,9 @@ export interface BuiltPublicItem {
 export function toPublicCatalogItem(
   row: PublicCatalogRow,
   blockedSkus: ReadonlySet<string>,
+  leadRules: LeadTimeRuleIndex = new Map(),
+  /** Stage 4 QC: the family (Woo parent) SKU whose `family_sku` rule applies, when one does. */
+  familySku: string | null = null,
 ): BuiltPublicItem {
   const sku = (row.wooSku?.trim() || row.globalSku).trim();
   const exclude = (reason: FeedExclusionReason): BuiltPublicItem => ({
@@ -267,9 +332,11 @@ export function toPublicCatalogItem(
   if (isInternalTestSku(row.globalSku, [row.productName, row.storefrontDisplayTitle]) || isInternalTestSku(sku, [])) {
     return exclude("internal_test_sku");
   }
-  // Only the buy-online cohort is published: a showroom-quote listing cannot be bought from the
-  // landing page, so a Merchant offer or JSON-LD "InStock" price for it would mislead.
-  if (!isPhase1Launch(row.launchPhase)) return exclude("not_sold_online");
+  // Phase 7 strict live gate: live on the website (phase_1) only. A certified holding row joins once
+  // its live Hub push promotes it to phase_1. Anything else is "Not live on website yet".
+  const path = publicFeedPath(row);
+  if (!path) return exclude("not_sold_online");
+  if (!title) return exclude("brand_text_leak");
   if (blockedSkus.has(row.globalSku.trim().toUpperCase())) return exclude("open_review_card");
 
   const price = posNum(row.aluminumMsrp);
@@ -283,12 +350,12 @@ export function toPublicCatalogItem(
   if (!link) return exclude("no_link");
 
   const isThirdParty = row.globalSku.toUpperCase().startsWith("3P-") || Boolean(row.vendorName?.trim());
-  const vendor = cleanText(row.vendorName, 120);
+  const vendor = normalizePublicVendorBrandName(cleanText(row.vendorName, 120));
   if (isThirdParty && !vendor) return exclude("brand_unresolved");
   const brand = isThirdParty ? vendor : STOREFRONT_BRAND_NAME;
 
-  const description =
-    cleanText(row.marketingDescription, 4000) || cleanText(row.seoDescription, 4000) || title;
+  const curatedCopy = cleanText(row.marketingDescription, 4000) || cleanText(row.seoDescription, 4000);
+  const description = curatedCopy || title;
 
   const net = resolveRosterNetDims({
     legacyLength: row.legacyLength,
@@ -326,6 +393,20 @@ export function toPublicCatalogItem(
   const wooProductId = wooId != null && Number.isInteger(wooId) ? wooId : null;
   const standIn = wooProductId != null && STAND_IN_WOO_PRODUCT_IDS.has(wooProductId);
 
+  const originKind: LeadTimeOriginKind = isThirdParty
+    ? "third_party"
+    : resolveLeadTimeOriginKind({
+        globalSku: row.globalSku,
+        vendorName: row.vendorName,
+        productOrigin: row.productOrigin,
+        productName: row.productName,
+        collectionLabel: row.collectionLabel,
+      });
+  const lead = resolveLeadTime(
+    { globalSku: row.globalSku, familySku, vendorName: isThirdParty ? vendor : null, originKind },
+    leadRules,
+  );
+
   const built: PublicCatalogItem = {
     sku,
     wooProductId,
@@ -341,6 +422,12 @@ export function toPublicCatalogItem(
     crated,
     faqs: parseFaqs(row.faqs),
     video: null,
+    leadTime: {
+      minBusinessDays: lead.minBusinessDays,
+      maxBusinessDays: lead.maxBusinessDays,
+      customerLabel: lead.customerLabel,
+      originKind: lead.originKind,
+    },
   };
   const everyText = [built.title, built.description, built.brand, built.collection ?? "", ...built.faqs.flatMap((f) => [f.question, f.answer])].join(" ");
   if (containsBannedBrandTerm(everyText)) return exclude("brand_text_leak");
@@ -357,14 +444,27 @@ export interface PublicCatalogView {
 export function buildPublicCatalogView(
   rows: readonly PublicCatalogRow[],
   blockedSkus: ReadonlySet<string>,
+  leadRules: LeadTimeRuleIndex = new Map(),
 ): PublicCatalogView {
   const items: PublicCatalogItem[] = [];
   const excluded: FeedExclusion[] = [];
   const seen = new Set<string>();
   let standIn = 0;
+  // Stage 4 QC: family_sku rules apply in the feeds too (same precedence as the Woo push and the
+  // pull feed): the members of one Woo parent share the family rule of whichever member anchors it.
+  const membersByWooParent = new Map<string, string[]>();
+  for (const row of rows) {
+    const parent = String(row.wooProductId ?? "").trim();
+    if (!parent) continue;
+    const list = membersByWooParent.get(parent) ?? [];
+    list.push(row.globalSku);
+    membersByWooParent.set(parent, list);
+  }
   for (const row of rows) {
     if (row.archivedAt != null || row.isActive === false) continue;
-    const built = toPublicCatalogItem(row, blockedSkus);
+    const parent = String(row.wooProductId ?? "").trim();
+    const familySku = familyRuleSkuAmong(parent ? membersByWooParent.get(parent) ?? [row.globalSku] : [row.globalSku], leadRules);
+    const built = toPublicCatalogItem(row, blockedSkus, leadRules, familySku);
     const key = (built.item?.sku ?? built.exclusion?.sku ?? row.globalSku).toUpperCase();
     if (seen.has(key)) continue;
     seen.add(key);
@@ -416,6 +516,11 @@ export async function loadPublicCatalogRows(db: FeedDb = getDb()): Promise<Publi
       isActive: ecommerce_listings.is_active,
       archivedAt: ecommerce_listings.archived_at,
       wooProductId: sku_mappings.woo_product_id,
+      productOrigin: sku_mappings.product_origin,
+      miaApprovalStatus: ecommerce_listings.mia_approval_status,
+      model3dGlbUrl: ecommerce_listings.model_3d_glb_url,
+      wooSyncStatus: channel_sync.status,
+      wooSyncedAt: channel_sync.updated_at,
       vendorName: third_party_sources.vendor_name,
       fgcImageUrl: finished_goods_catalog.image_url,
       legacyLength: finished_goods_catalog.length,
@@ -435,6 +540,10 @@ export async function loadPublicCatalogRows(db: FeedDb = getDb()): Promise<Publi
     })
     .from(ecommerce_listings)
     .leftJoin(sku_mappings, eq(sku_mappings.global_sku, ecommerce_listings.global_sku))
+    .leftJoin(
+      channel_sync,
+      and(eq(channel_sync.global_sku, ecommerce_listings.global_sku), eq(channel_sync.channel, "woocommerce")),
+    )
     .leftJoin(third_party_sources, eq(third_party_sources.global_sku, ecommerce_listings.global_sku))
     .leftJoin(finished_goods_catalog, eq(finished_goods_catalog.global_sku, ecommerce_listings.global_sku))
     .leftJoin(catalog_ship_profiles, eq(catalog_ship_profiles.global_sku, ecommerce_listings.global_sku))
@@ -451,18 +560,27 @@ export type PublicCatalogLoad =
 export type PublicCatalogDeps = {
   loadRows?: () => Promise<PublicCatalogRow[]>;
   loadQueue?: () => Promise<LoadedReviewQueue>;
+  /** Phase 7: Lead-Time Studio rules (defaults only when absent or pre-0101). */
+  loadLeadRules?: () => Promise<LeadTimeRuleIndex>;
 };
+
+async function defaultLeadRules(): Promise<LeadTimeRuleIndex> {
+  return (await loadLeadTimeRules()).index;
+}
 
 /** Fail closed: when the review queue or the rows cannot be read, nothing is published. */
 export async function loadPublicCatalog(deps: PublicCatalogDeps = {}): Promise<PublicCatalogLoad> {
   try {
-    const [rows, queue] = await Promise.all([
+    const [rows, queue, leadRules] = await Promise.all([
       (deps.loadRows ?? (() => loadPublicCatalogRows()))(),
       (deps.loadQueue ?? (() => loadReviewQueue()))(),
+      (deps.loadLeadRules ?? (deps.loadRows ? async () => new Map() as LeadTimeRuleIndex : defaultLeadRules))().catch(
+        () => new Map() as LeadTimeRuleIndex,
+      ),
     ]);
     const blocked = blockedSkusFromQueue(queue);
     if (!blocked) return { status: "unavailable" };
-    return { status: "ok", ...buildPublicCatalogView(rows, blocked) };
+    return { status: "ok", ...buildPublicCatalogView(rows, blocked, leadRules) };
   } catch {
     return { status: "unavailable" };
   }
@@ -519,8 +637,10 @@ export function buildMerchantXml(
     `    <link>${xmlEscape(`${STOREFRONT_ORIGIN}/`)}</link>`,
     `    <description>${xmlEscape(`${STOREFRONT_BRAND_NAME} made-to-order outdoor furniture`)}</description>`,
   ];
+  void opts;
   for (const item of items) {
-    const handling = merchantHandlingDays(opts.env, item.isThirdParty ? item.brand : null);
+    const lead = itemLeadTime(item);
+    const handling = { min: lead.minBusinessDays, max: lead.maxBusinessDays };
     const group = String(item.wooProductId ?? item.sku);
     lines.push("    <item>");
     lines.push(tag("g:id", item.sku));
@@ -589,7 +709,8 @@ function showroomSection(): string[] {
 }
 
 function aboutSection(env?: Record<string, string | undefined>): string[] {
-  const handling = merchantHandlingDays(env);
+  const inHouse = merchantHandlingDays(env, null, "in_house");
+  const thirdParty = merchantHandlingDays(env, null, "third_party");
   return [
     `# ${STOREFRONT_BRAND_NAME}`,
     "",
@@ -597,7 +718,7 @@ function aboutSection(env?: Record<string, string | undefined>): string[] {
     "",
     "## About",
     "",
-    `${STOREFRONT_BRAND_NAME} furniture is made to order. Each piece is built after the order is placed, so the ship date depends on the build queue rather than on shelf stock. Typical handling time is up to ${handling.max} business days before a piece ships.`,
+    `${STOREFRONT_BRAND_NAME} furniture is made to order. Each piece is built after the order is placed, so the ship date depends on the build queue rather than on shelf stock. Furniture built by ${STOREFRONT_BRAND_NAME} typically ships in ${inHouse.min}–${inHouse.max} business days (about 6–8 weeks). Partner-brand pieces typically ship in ${thirdParty.max} business days. Each product below lists its own build and ship window.`,
     "",
     "Prices on the website are in US dollars and are shown before sales tax. The sizes listed for each product are the size of the finished furniture. Shipping crates are larger than the furniture inside them, and crate sizes are listed separately for freight only.",
     "",
@@ -620,7 +741,9 @@ export function buildLlmsTxt(
   for (const [collection, group] of groupByCollection(items)) {
     lines.push(`### ${collection}`, "");
     for (const item of group.slice(0, 12)) {
-      lines.push(`- [${item.title}](${item.link}): ${item.brand}, $${item.priceUsd.toFixed(2)}`);
+      lines.push(
+        `- [${item.title}](${item.link}): ${item.brand}, $${item.priceUsd.toFixed(2)}, ${itemLeadTime(item).customerLabel}`,
+      );
     }
     if (group.length > 12) lines.push(`- ...and ${group.length - 12} more in this collection.`);
     lines.push("");
@@ -648,6 +771,8 @@ export function buildLlmsFullTxt(
       lines.push(`- Link: ${item.link}`);
       lines.push(`- Brand: ${item.brand}`);
       lines.push(`- Price (USD, before tax): ${item.priceUsd.toFixed(2)}`);
+      const lead = itemLeadTime(item);
+      lines.push(`- Build and ship time: ${lead.customerLabel} (${formatBusinessDays(lead)})`);
       const size = dimsLine(item.net);
       if (size) lines.push(`- Size of the furniture: ${size}`);
       if (item.net.weightLb != null) lines.push(`- Furniture weight: ${num(item.net.weightLb)} lb`);

@@ -23,6 +23,7 @@ import {
 import type { StorefrontAddonView } from "@/server/ecommerce/storefront-addons";
 import type { FinishIntakeView } from "@/server/ecommerce/finish-intake";
 import { stagingPushGuardrailMessage } from "@/server/ecommerce/portal-readiness";
+import { scrubActorEmails } from "@/lib/privacy/actor-display-name";
 
 export const dynamic = "force-dynamic";
 /** Katana inbound sync Server Actions need headroom on Vercel. */
@@ -84,19 +85,21 @@ export default async function MasterCatalogPage({
   if (ssrResult) {
     const [finishes, intake, miaRes, addonsRes] = ssrResult;
     if (finishes && finishes.ok) {
-      initialAssets = finishes.assets;
+      initialAssets = scrubActorEmails(finishes.assets);
     }
     if (intake && intake.ok) {
-      initialIntake = intake.items;
+      initialIntake = scrubActorEmails(intake.items);
     }
     if (miaRes && miaRes.ok) {
-      initialMiaResolutions = miaRes.items;
+      initialMiaResolutions = scrubActorEmails(miaRes.items);
     }
     if (addonsRes && addonsRes.ok) {
-      initialAddons = addonsRes.addons;
+      initialAddons = scrubActorEmails(addonsRes.addons);
     }
   }
 
+  // Phase 8 (O-6): page props are serialized into the HTML (RSC payload). Actor fields carry a
+  // display name only; sign-in and permissions keep reading the signed session, never these props.
   return (
     <EmbedSessionProvider embedToken={auth.embedToken}>
       <MasterCatalogClient

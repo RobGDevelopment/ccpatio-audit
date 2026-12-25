@@ -1042,8 +1042,10 @@ describe("Phase 5.1 · Woo parent images[] (multi-image hero sync)", () => {
 // ─── Guardrails ───────────────────────────────────────────────────────────────
 
 describe("Phase 5.1 · zero-touch guardrails", () => {
+  // Phase 7 lifted the plugin-zip deferral (v1.8.23), so the zip is checked only across Phase 5.1's
+  // own commit range (5a0b3fe..a1d6c96) below — it stayed untouched there.
+  const PLUGIN_ZIP = /^src\/server\/shipping\/woo-shipping-plugin-zip\.ts$/;
   const PROTECTED = [
-    /^src\/server\/shipping\/woo-shipping-plugin-zip\.ts$/,
     /^src\/proxy\.ts$/,
     /^src\/lib\/brand\/anvil-config\.ts$/,
     /^src\/server\/orders\//,
@@ -1073,9 +1075,33 @@ describe("Phase 5.1 · zero-touch guardrails", () => {
     return [...out];
   }
 
-  it("woo-shipping-plugin-zip, proxy, anvil-config, orders/*, existing migrations 0000-0099, snapshots and package files are untouched", () => {
+  function gitNames(cmd: string): string[] {
+    try {
+      return execSync(cmd, { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean);
+    } catch {
+      return [];
+    }
+  }
+
+  it("proxy, anvil-config, orders/*, existing migrations 0000-0099, snapshots and package files are untouched", () => {
     const touched = changedPaths().filter((p) => PROTECTED.some((re) => re.test(p)));
     expect(touched).toEqual([]);
+  });
+
+  it("woo-shipping-plugin-zip was untouched across Phase 5.1's own commit range (5a0b3fe..a1d6c96)", () => {
+    const names = gitNames("git diff --name-only 5a0b3fe a1d6c96");
+    expect(names.length).toBeGreaterThan(0);
+    expect(names.filter((p) => PLUGIN_ZIP.test(p))).toEqual([]);
+  });
+
+  it("migration 0100 is frozen once Phase 6 sealed it (3b031c0)", () => {
+    const re0100 = /^src\/server\/db\/migrations\/0100_[^/]+\.sql$/;
+    const porcelain = gitNames("git status --porcelain").map((l) => l.slice(3).trim());
+    const since = gitNames("git diff --name-only 3b031c0");
+    expect([...porcelain, ...since].filter((p) => re0100.test(p))).toEqual([]);
   });
 
   it("new Phase 5.1 code carries no real staff / partner emails", () => {

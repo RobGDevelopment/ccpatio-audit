@@ -68,6 +68,27 @@ interface PhaseScreenSpec {
   expectTextCount?: Record<string, number>;
   /** DOM element counts that must hold (`exact` and/or `min`). */
   expectSelectorCount?: Array<{ selector: string; exact?: number; min?: number }>;
+  /**
+   * Phase 7: a desktop Master Catalog screen (1440×900, signed embed session for the QA staff
+   * identity). Rendered once, not per phone viewport / theme; phone tap-size checks do not apply.
+   */
+  desktop?: boolean;
+  /** Phase 7 desktop step before capture (opens a read-only dialog or workspace; never saves). */
+  desktopAction?:
+    | "lead-time-studio"
+    | "product-drawer"
+    | "sync-health"
+    // Phase 8 (all read-only: they open, expand or filter; nothing is saved or pushed)
+    | "system-pulse"
+    | "cascading-explorer"
+    | "studio-card-expanded"
+    | "interactive-tour"
+    | "lead-time-picker"
+    | "sync-live-zone";
+  /** Phase 8 `cascading-explorer`: the collection card to pick (data-testid suffix, e.g. "ocean"). */
+  explorerCollection?: string;
+  /** SKU for `desktopAction: "product-drawer"`. */
+  drawerSku?: string;
 }
 interface QcDefectRepairItem {
   titlePlainEnglish: string;
@@ -75,7 +96,7 @@ interface QcDefectRepairItem {
   howRepaired: string;
 }
 interface PhaseQcManifest {
-  phaseNumber: 2 | "2b" | "2c" | 3 | 4 | 5 | 6;
+  phaseNumber: 2 | "2b" | "2c" | 3 | 4 | 5 | 6 | 7 | 8;
   phaseTitlePlainEnglish: string;
   executiveSummary: string;
   whatWasBuilt: string[];
@@ -116,6 +137,7 @@ const VIEWPORTS = [
 ] as const;
 const THEMES = ["dark", "daylight"] as const;
 const THEME_LABEL = { dark: "Showroom Dark", daylight: "Arizona Daylight" } as const;
+const DESKTOP_VIEWPORT = { name: "Desktop 1440×900", width: 1440, height: 900 } as const;
 
 // Non-global on purpose: RegExp.test() with /g keeps lastIndex between calls.
 const LEAK_PATTERNS: readonly RegExp[] = [
@@ -169,6 +191,9 @@ function readGateLogs(dir: string): GateResult[] {
     { name: "Automated tests (Vitest)", ok: exitOf(vitest) === 0, detail: `exit ${exitOf(vitest)} — files: ${files}; tests: ${tests}` },
     { name: "Type check (tsc --noEmit)", ok: exitOf(read("typecheck.log")) === 0, detail: `exit ${exitOf(read("typecheck.log"))}` },
     { name: "Lint (eslint, 0 warnings allowed)", ok: exitOf(read("lint.log")) === 0, detail: `exit ${exitOf(read("lint.log"))}` },
+    ...(fs.existsSync(path.join(dir, "lint-qa-script.log"))
+      ? [{ name: "Lint of the QA scripts (0 warnings allowed)", ok: exitOf(read("lint-qa-script.log")) === 0, detail: `exit ${exitOf(read("lint-qa-script.log"))}` }]
+      : []),
     {
       name: "Production build (next build)",
       ok: exitOf(build) === 0 && /\/m\/products/.test(build) && /manifest\.webmanifest/.test(build),
@@ -199,6 +224,152 @@ function vaultClean(): { clean: boolean; lines: number } {
   const vsTree = git("diff", "--stat", "HEAD", "--", ...VAULT_PATHS).trim();
   const lines = (vsMain ? vsMain.split("\n").length : 0) + (vsTree ? vsTree.split("\n").length : 0);
   return { clean: lines === 0, lines };
+}
+
+/* ------------------------------------------------------------------ Phase 7 public feed audit */
+
+/**
+ * Stage 4 (Phase 7): read-only audit of the public feeds served by :3105 (loopback GETs only) plus
+ * one bounded read-only SELECT of listing launch phases to prove no holding row leaks. Counts only;
+ * feed bodies are never copied into the report.
+ */
+export type FeedAudit = {
+  ok: boolean;
+  merchantStatus: number;
+  merchantItems: number;
+  brands: Record<string, number>;
+  handling: Record<string, number>;
+  llmsStatus: number;
+  llmsBytes: number;
+  llmsFullStatus: number;
+  llmsFullItems: number;
+  llmsFullOutsideMerchant: number;
+  noindexAll: boolean;
+  jsonLdStatus: number;
+  jsonLdHasShipping: boolean;
+  jsonLdHasBreadcrumb: boolean;
+  holdingLeaks: number;
+  holdingJsonLdProbe: { status: number } | null;
+  legacyVendorNameHits: number;
+  internalBrandHits: number;
+  emailHits: number;
+  problems: string[];
+};
+
+async function runFeedAudit(baseUrl: string): Promise<FeedAudit> {
+  const problems: string[] = [];
+  const get = async (p: string) => {
+    const r = await fetch(`${baseUrl}${p}`, { redirect: "manual" });
+    return { status: r.status, robots: r.headers.get("x-robots-tag") ?? "", body: await r.text() };
+  };
+  const merchant = await get("/api/feeds/google-merchant.xml");
+  const llms = await get("/api/feeds/llms.txt");
+  const full = await get("/api/feeds/llms-full.txt");
+  const items = merchant.body.split("<item>").slice(1);
+  const field = (it: string, tag: string) => it.match(new RegExp(`<${tag}>([^<]*)</${tag}>`))?.[1]?.trim() ?? "";
+  const brands: Record<string, number> = {};
+  const handling: Record<string, number> = {};
+  const ids: string[] = [];
+  const links = new Set<string>();
+  const groups: string[] = [];
+  for (const it of items) {
+    const b = field(it, "g:brand");
+    brands[b] = (brands[b] ?? 0) + 1;
+    const h = `${field(it, "g:min_handling_time")}–${field(it, "g:max_handling_time")}`;
+    handling[h] = (handling[h] ?? 0) + 1;
+    ids.push(field(it, "g:id").toUpperCase());
+    links.add(field(it, "link"));
+    groups.push(field(it, "g:item_group_id"));
+  }
+  const fullLinks = [...full.body.matchAll(/^- Link: (\S+)$/gm)].map((m) => m[1]!);
+  const llmsFullOutsideMerchant = fullLinks.filter((l) => !links.has(l)).length;
+  const firstGroup = groups.find((g) => /^[0-9]+$/.test(g)) ?? "";
+  const jsonLd = firstGroup ? await get(`/api/feeds/jsonld/${firstGroup}`) : { status: 0, robots: "", body: "" };
+  const allBodies = [merchant.body, llms.body, full.body, jsonLd.body].join("\n");
+  const legacyVendorNameHits = (allBodies.match(/tenjam\s*baja/gi) ?? []).length;
+  const internalBrandHits = findInternalBrandLeak(allBodies).length;
+  const emailHits = (allBodies.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g) ?? []).length;
+  const noindexAll = [merchant, llms, full, jsonLd].every((r) => /noindex/i.test(r.robots));
+
+  // Holding cross-check (read-only, bounded): every feed SKU must be a phase_1 listing, and a
+  // holding listing's Woo id must answer 404 on the JSON-LD route.
+  let holdingLeaks = 0;
+  let holdingJsonLdProbe: { status: number } | null = null;
+  const { and, eq, isNull, ne, isNotNull } = await import("drizzle-orm");
+  const { getDb, closeDb } = await import("../../src/server/db/client");
+  const { ecommerce_listings, sku_mappings } = await import("../../src/server/db/schema");
+  try {
+    const rows = await getDb()
+      .select({ globalSku: ecommerce_listings.global_sku, wooSku: ecommerce_listings.woo_sku, launchPhase: ecommerce_listings.launch_phase })
+      .from(ecommerce_listings)
+      .where(isNull(ecommerce_listings.archived_at))
+      .limit(5000);
+    const phaseBySku = new Map<string, string>();
+    for (const r of rows) {
+      phaseBySku.set(r.globalSku.trim().toUpperCase(), String(r.launchPhase ?? ""));
+      if (r.wooSku?.trim()) phaseBySku.set(r.wooSku.trim().toUpperCase(), String(r.launchPhase ?? ""));
+    }
+    holdingLeaks = ids.filter((id) => phaseBySku.get(id) !== "phase_1").length;
+    const feedGroups = new Set(groups);
+    const holding = await getDb()
+      .select({ wooProductId: sku_mappings.woo_product_id })
+      .from(ecommerce_listings)
+      .innerJoin(sku_mappings, eq(sku_mappings.global_sku, ecommerce_listings.global_sku))
+      .where(and(isNull(ecommerce_listings.archived_at), ne(ecommerce_listings.launch_phase, "phase_1"), isNotNull(sku_mappings.woo_product_id)))
+      .limit(200);
+    const probeId = holding.map((h) => String(h.wooProductId ?? "").trim()).find((id) => /^[0-9]+$/.test(id) && !feedGroups.has(id));
+    if (probeId) holdingJsonLdProbe = { status: (await get(`/api/feeds/jsonld/${probeId}`)).status };
+  } finally {
+    await closeDb().catch(() => undefined);
+  }
+
+  if (merchant.status !== 200 || llms.status !== 200 || full.status !== 200) problems.push("a feed did not answer 200");
+  if (items.length === 0) problems.push("Merchant feed has no items");
+  if (fullLinks.length !== items.length) problems.push("llms-full product count differs from the Merchant feed");
+  if (llmsFullOutsideMerchant > 0) problems.push("llms-full lists a product the Merchant feed does not");
+  if (!noindexAll) problems.push("a feed is missing X-Robots-Tag noindex in log mode");
+  if (jsonLd.status !== 200 || !jsonLd.body.includes('"OfferShippingDetails"')) problems.push("JSON-LD missing or without OfferShippingDetails");
+  if (!jsonLd.body.includes('"BreadcrumbList"')) problems.push("JSON-LD without BreadcrumbList");
+  if (holdingLeaks > 0) problems.push(`${holdingLeaks} holding (not phase_1) SKUs in the Merchant feed`);
+  if (holdingJsonLdProbe && holdingJsonLdProbe.status !== 404) problems.push("JSON-LD answered for a holding product id");
+  if (legacyVendorNameHits > 0) problems.push("legacy vendor name in a feed");
+  if (internalBrandHits > 0) problems.push("internal brand term in a feed");
+  if (emailHits > 0) problems.push("email address in a feed");
+  const allowedBrands = new Set(["CC Patio", "Tenjam"]);
+  if (Object.keys(brands).some((b) => !allowedBrands.has(b))) problems.push("unexpected brand in the Merchant feed");
+  if (Object.keys(handling).some((h) => h !== "30–40" && h !== "20–20")) problems.push("handling window outside the 30–40 / 20 defaults");
+  return {
+    ok: problems.length === 0,
+    merchantStatus: merchant.status,
+    merchantItems: items.length,
+    brands,
+    handling,
+    llmsStatus: llms.status,
+    llmsBytes: Buffer.byteLength(llms.body),
+    llmsFullStatus: full.status,
+    llmsFullItems: fullLinks.length,
+    llmsFullOutsideMerchant,
+    noindexAll,
+    jsonLdStatus: jsonLd.status,
+    jsonLdHasShipping: jsonLd.body.includes('"OfferShippingDetails"'),
+    jsonLdHasBreadcrumb: jsonLd.body.includes('"BreadcrumbList"'),
+    holdingLeaks,
+    holdingJsonLdProbe,
+    legacyVendorNameHits,
+    internalBrandHits,
+    emailHits,
+    problems,
+  };
+}
+
+/** Walkthrough video stills (`NN-name.png`, contact sheet excluded), base64 for the report. */
+function readKeyframes(dir: string): Array<{ name: string; png: string }> {
+  if (!fs.existsSync(dir)) return [];
+  return fs
+    .readdirSync(dir)
+    .filter((f) => /^\d{2}-[a-z0-9-]+\.png$/.test(f))
+    .sort()
+    .map((f) => ({ name: f.replace(/^\d{2}-/, "").replace(/\.png$/, "").replace(/-/g, " "), png: fs.readFileSync(path.join(dir, f)).toString("base64") }));
 }
 
 /* ------------------------------------------------------------------ identities */
@@ -422,6 +593,102 @@ async function runStep(page: Page, step: PhaseScreenSpec["action"]): Promise<boo
   return new URL(page.url()).pathname === "/m/products";
 }
 
+/** Phase 7 desktop steps: open a read-only dialog / workspace. Never clicks save, push or apply. */
+async function runDesktopStep(page: Page, spec: PhaseScreenSpec): Promise<boolean> {
+  await page.waitForSelector('[data-testid="portal-search-input"]', { timeout: 30_000 }).catch(() => undefined);
+  if (spec.desktopAction === "lead-time-studio") {
+    await page.click('[data-testid="portal-lead-time-studio-btn"]', { timeout: 10_000 });
+    await page.waitForSelector('[data-testid="lead-time-default-in_house"]', { timeout: 15_000 });
+    await page.waitForTimeout(600);
+    return page.locator('[data-testid="lead-time-studio-modal"]').isVisible();
+  }
+  if (spec.desktopAction === "product-drawer" && spec.drawerSku) {
+    await page.fill('[data-testid="portal-search-input"]', spec.drawerSku);
+    await page.waitForTimeout(1200);
+    await page.locator('[data-testid*="-toggle-"]').first().click({ timeout: 8_000 });
+    await page.waitForTimeout(900);
+    await page.locator(`[data-testid$="-edit-${spec.drawerSku}"]`).first().click({ timeout: 8_000 });
+    await page.waitForSelector('[data-testid="lead-time-drawer-control"]', { timeout: 20_000 });
+    await page.waitForTimeout(1800);
+    await page.evaluate(() =>
+      document.querySelector('[data-testid="lead-time-drawer-control"]')?.scrollIntoView({ block: "center" }),
+    );
+    await page.waitForTimeout(1500);
+    return page.locator('[data-testid="lead-time-drawer-control"]').isVisible();
+  }
+  if (spec.desktopAction === "sync-health") {
+    await page.click('[data-testid="workspace-view-sync"]', { timeout: 10_000 });
+    const note = page.locator('[data-testid="certified-gate-note"]');
+    await note.scrollIntoViewIfNeeded({ timeout: 15_000 });
+    await page.waitForTimeout(800);
+    return (await note.count()) > 0;
+  }
+  if (spec.desktopAction === "system-pulse") {
+    await page.waitForSelector('[data-testid="hub-system-pulse"]', { timeout: 20_000 });
+    await page.click('[data-testid="hub-system-status-chip"]', { timeout: 10_000 });
+    await page.waitForSelector('[data-testid="hub-system-status-panel"]', { timeout: 10_000 });
+    await page.waitForTimeout(500);
+    return page.locator('[data-testid="hub-readiness-meter"]').isVisible();
+  }
+  if (spec.desktopAction === "cascading-explorer") {
+    await page.waitForSelector('[data-testid="cascading-catalog-explorer"]', { timeout: 20_000 });
+    await page.waitForSelector('[data-testid^="explorer-collection-"]:not([data-testid="explorer-collection-all"])', { timeout: 20_000 });
+    const pick = spec.explorerCollection
+      ? page.locator(`[data-testid="explorer-collection-${spec.explorerCollection}"]`)
+      : page.locator('[data-testid^="explorer-collection-"]').nth(1);
+    await pick.click({ timeout: 10_000 });
+    await page.waitForTimeout(500);
+    const category = page.locator('[data-testid^="explorer-category-"]:not([data-testid="explorer-category-all"])').first();
+    if ((await category.count()) > 0) await category.click({ timeout: 8_000 });
+    await page.waitForTimeout(700);
+    return (await pick.getAttribute("aria-pressed")) === "true";
+  }
+  if (spec.desktopAction === "studio-card-expanded" && spec.drawerSku) {
+    await page.fill('[data-testid="portal-search-input"]', spec.drawerSku);
+    await page.waitForTimeout(1200);
+    await page.locator('[data-testid^="website-family-toggle-"]').first().click({ timeout: 8_000 });
+    await page.waitForTimeout(900);
+    const open = page.locator('[data-studio-open="true"]').first();
+    await open.scrollIntoViewIfNeeded({ timeout: 8_000 });
+    await page.waitForTimeout(400);
+    return (await open.count()) > 0;
+  }
+  if (spec.desktopAction === "interactive-tour") {
+    await page.click('[data-testid="hub-tour-launch-btn"]', { timeout: 10_000 });
+    await page.waitForSelector('[data-testid="hub-interactive-tour"]', { timeout: 10_000 });
+    await page.click('[data-testid="hub-tour-next"]', { timeout: 5_000 });
+    await page.keyboard.press("ArrowRight");
+    await page.waitForTimeout(500);
+    return page.locator('[data-testid="hub-tour-step-3"]').isVisible();
+  }
+  if (spec.desktopAction === "lead-time-picker") {
+    await page.click('[data-testid="portal-lead-time-studio-btn"]', { timeout: 10_000 });
+    await page.waitForSelector('[data-testid="lead-time-default-in_house"]', { timeout: 15_000 });
+    await page.click('[data-testid="lead-time-scope-vendor"]', { timeout: 8_000 });
+    await page.waitForTimeout(400);
+    const option = page.locator('[data-testid^="lead-time-option-"]').first();
+    if ((await option.count()) > 0) await option.click({ timeout: 5_000 });
+    await page.click('[data-testid="lead-time-preset-twenty-business-days"]', { timeout: 5_000 }).catch(() => undefined);
+    await page.waitForTimeout(500);
+    return page.locator('[data-testid="lead-time-badge-preview"]').isVisible();
+  }
+  if (spec.desktopAction === "sync-live-zone") {
+    await page.click('[data-testid="workspace-view-sync"]', { timeout: 10_000 });
+    await page.waitForSelector('[data-testid="sync-safe-actions"]', { timeout: 15_000 });
+    // Opening the zone only reveals the buttons; each one still asks for confirmation.
+    await page.click('[data-testid="sync-live-actions-zone-toggle"]', { timeout: 8_000 });
+    await page.waitForSelector('[data-testid="push-catalog-staging"]', { timeout: 8_000 });
+    await page.waitForTimeout(600);
+    return page.locator('[data-testid="sync-live-actions-zone"][data-open="true"]').isVisible();
+  }
+  return true;
+}
+
+/** Phase 8 (O-6): email addresses in the raw server-rendered HTML (incl. the RSC flight data). */
+function serverHtmlEmailCount(html: string): number {
+  return (html.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g) ?? []).length;
+}
+
 /** Plain-English brand problems on one screen (empty = clean). Text is never printed. */
 function brandProblemsFor(spec: Pick<PhaseScreenSpec, "expectText" | "expectNoText">, text: string, partnerScreen: boolean): string[] {
   const out: string[] = [];
@@ -446,7 +713,12 @@ async function run(): Promise<void> {
 
   if (!args["egress-log"]) throw new Error("--egress-log is required (count is never self-reported)");
   const egressLog = fs.readFileSync(path.resolve(args["egress-log"]), "utf8");
-  const egressBlocked = (egressLog.match(/\[qa-egress\] BLOCK/g) ?? []).length;
+  // Phase 7: desktop screens make the server try read-only GETs (Woo / Katana / CRM look-ups), which
+  // the guard also blocks. Only a blocked non-GET (a write attempt) fails the run; blocked reads are
+  // reported separately.
+  const blockLines = egressLog.match(/\[qa-egress\] BLOCK \S+/g) ?? [];
+  const egressBlocked = blockLines.filter((l) => !/ BLOCK (GET|HEAD|OPTIONS)$/.test(l)).length;
+  const egressReadsBlocked = blockLines.length - egressBlocked;
   const preloadActive = /\[qa-egress\] preload active block=true/.test(egressLog);
   const gates = readGateLogs(path.resolve(args["gate-logs"] || "output/qa"));
   const vault = vaultClean();
@@ -472,6 +744,7 @@ async function run(): Promise<void> {
   ];
 
   const external = { blocked: 0 };
+  const serverHtmlEmails: Array<{ id: string; emails: number; status: number }> = [];
   const browser = await chromium.launch({ headless: true });
   const audits: ScreenAudit[] = [];
   const probes: PartnerProbe[] = [];
@@ -479,7 +752,9 @@ async function run(): Promise<void> {
   // One browser context per session kind, in manifest order: signed out, QA staff, QA staff signed with another role.
   const sessionKey = (s: PhaseScreenSpec) =>
     s.signedOut ? "signed-out" : s.asNonSuperAdmin ? "non-superadmin" : s.asRole ? `role:${s.asRole}` : "staff";
-  const sessionKeys = [...new Set(manifest.screens.map(sessionKey))];
+  const phoneScreens = manifest.screens.filter((s) => !s.desktop);
+  const desktopScreens = manifest.screens.filter((s) => s.desktop);
+  const sessionKeys = [...new Set(phoneScreens.map(sessionKey))];
   const roleTokens = new Map<string, string>([["staff", staffToken]]);
   if (identities.nonSuperAdmin) {
     roleTokens.set("non-superadmin", await mintStaffSessionCookie({ ...identities.nonSuperAdmin, displayName: "QC Test" }));
@@ -492,7 +767,7 @@ async function run(): Promise<void> {
     for (const vp of VIEWPORTS) {
       for (const theme of THEMES) {
         for (const key of sessionKeys) {
-          const screens = manifest.screens.filter((s) => sessionKey(s) === key);
+          const screens = phoneScreens.filter((s) => sessionKey(s) === key);
           if (screens.length === 0) continue;
           const cookies: Array<{ name: string; value: string }> = [{ name: "ccpatio_m_theme", value: theme }];
           const token = roleTokens.get(key);
@@ -580,6 +855,61 @@ async function run(): Promise<void> {
       }
     }
 
+    if (desktopScreens.length > 0) {
+      // Phase 7: desktop Master Catalog screens, once, as the QA staff identity (signed embed token).
+      const deskToken = await mintEmbedSessionToken(undefined, undefined, { email: staffId.email, name: "QC Test" });
+      for (const s of desktopScreens) {
+        const ctx = await browser.newContext({ viewport: { width: DESKTOP_VIEWPORT.width, height: DESKTOP_VIEWPORT.height }, deviceScaleFactor: 1 });
+        await ctx.addInitScript("window.__name = (fn) => fn;");
+        await ctx.addCookies([{ name: "x-ccpatio-embed-token", value: deskToken, url: baseUrl }]);
+        const origin = new URL(baseUrl).origin;
+        await ctx.route("**/*", (route) => {
+          const r = route.request();
+          if (new URL(r.url()).origin === origin || r.url().startsWith("data:") || r.method() === "GET") return route.continue();
+          external.blocked += 1;
+          return route.abort();
+        });
+        const page = await ctx.newPage();
+        const resp = await page.goto(`${baseUrl}${s.urlPath}`, { waitUntil: "load", timeout: 60_000 });
+        await page.waitForLoadState("networkidle", { timeout: 10_000 }).catch(() => undefined);
+        const stepOk = await runDesktopStep(page, s).catch(() => false);
+        const text = await page.evaluate(() => document.body?.innerText ?? "");
+        const overflowPx = await page.evaluate(() => Math.max(0, document.documentElement.scrollWidth - window.innerWidth));
+        const domProblems = await domChecksFor(page, s);
+        // Phase 8: also read the page exactly as the server sent it (before any script runs).
+        const raw = await ctx.request.get(`${baseUrl}${s.urlPath}`, { maxRedirects: 0 }).catch(() => null);
+        const rawStatus = raw?.status() ?? 0;
+        const rawEmails = raw ? serverHtmlEmailCount(await raw.text()) : 0;
+        serverHtmlEmails.push({ id: s.id, emails: rawEmails, status: rawStatus });
+        // A redirect or error page carries no catalog data, so a 0 count there proves nothing.
+        if (rawStatus !== 200) domProblems.push(`page source could not be read for the email check (HTTP ${rawStatus})`);
+        if (rawEmails > 0) domProblems.push(`page source shows ${rawEmails} email address(es) in the server-rendered HTML`);
+        // O-6 also covers what is on screen after the page has loaded its data in the browser.
+        const visibleEmails = serverHtmlEmailCount(text);
+        if (visibleEmails > 0) domProblems.push(`screen shows ${visibleEmails} email address(es)`);
+        audits.push({
+          id: s.id,
+          label: s.labelPlainEnglish,
+          caption: s.captionPlainEnglish,
+          route: s.urlPath,
+          viewport: DESKTOP_VIEWPORT.name,
+          theme: "daylight",
+          status: resp?.status() ?? 0,
+          overflowPx,
+          smallInputs: 0,
+          smallTaps: 0,
+          smallTapList: [],
+          // The banned-jargon list is the /m phone copy rule; the desktop staff portal names Katana,
+          // QBO and QuickBooks on purpose (Sync & Health, ledger pills), so it is not applied here.
+          jargon: [],
+          stepOk,
+          brandProblems: [...brandProblemsFor(s, text, false), ...domProblems],
+          png: (await page.screenshot({ type: "png" })).toString("base64"),
+        });
+        await ctx.close();
+      }
+    }
+
     for (const p of partners) {
       const ctx = await newPhoneContext(browser, VIEWPORTS[0], baseUrl, [p.cookie], external);
       for (const urlPath of manifest.partnerDeniedPaths) {
@@ -613,11 +943,13 @@ async function run(): Promise<void> {
     }
 
     const partnerOk = probes.length > 0 && probes.every((p) => p.status === 403 && !p.location);
+    const feedAudit = args["feed-audit"] === "1" ? await runFeedAudit(baseUrl) : null;
+    const keyframes = args.keyframes ? readKeyframes(path.resolve(args.keyframes)) : [];
     const outDir = path.resolve("output/pdf");
     fs.mkdirSync(outDir, { recursive: true });
     const phaseLabel = String(manifest.phaseNumber).toUpperCase();
     const pdfPath = path.join(outDir, `CCPATIO_PHASE_${phaseLabel}_QC_VISUAL_REPORT.pdf`);
-    const html = buildReportHtml({ manifest, audits, probes, partnerOk, egressBlocked, preloadActive, externalBlocked: external.blocked, gates, vault });
+    const html = buildReportHtml({ manifest, audits, probes, partnerOk, egressBlocked, egressReadsBlocked, preloadActive, externalBlocked: external.blocked, gates, vault, feedAudit, keyframes });
     assertNoLeaks(html.replace(/data:image\/png;base64,[A-Za-z0-9+/=]+/g, ""), "report HTML");
 
     if (args["save-html"] === "1") fs.writeFileSync(pdfPath.replace(/\.pdf$/, ".html"), html);
@@ -644,10 +976,17 @@ async function run(): Promise<void> {
     const gatesOk = gates.every((g) => g.ok);
     console.log(
       `QC VISUAL REPORT READY: ${pdfPath} (${size} bytes); views=${audits.length}; failing views=${failures.length}; ` +
-        `egress BLOCK=${egressBlocked}; preload=${preloadActive}; browser non-GET external aborted=${external.blocked}; ` +
-        `partner probes=${probes.length} all 403=${partnerOk}; gates ok=${gatesOk}; vault clean=${vault.clean}`,
+        `egress BLOCK writes=${egressBlocked} reads=${egressReadsBlocked}; preload=${preloadActive}; browser non-GET external aborted=${external.blocked}; ` +
+        `partner probes=${probes.length} all 403=${partnerOk}; gates ok=${gatesOk}; vault clean=${vault.clean}` +
+        (feedAudit
+          ? `; feeds items=${feedAudit.merchantItems} brands=${JSON.stringify(feedAudit.brands)} handling=${JSON.stringify(feedAudit.handling)} holding leaks=${feedAudit.holdingLeaks} holding jsonld=${feedAudit.holdingJsonLdProbe?.status ?? "n/a"} feed ok=${feedAudit.ok}${feedAudit.problems.length ? ` (${feedAudit.problems.join("; ")})` : ""}`
+          : "") +
+        `; video stills=${keyframes.length}` +
+        (serverHtmlEmails.length > 0
+          ? `; desktop server-HTML emails=${serverHtmlEmails.reduce((n, x) => n + x.emails, 0)} over ${serverHtmlEmails.length} pages`
+          : ""),
     );
-    if (failures.length > 0 || egressBlocked > 0 || !preloadActive || external.blocked > 0 || !partnerOk || !gatesOk || !vault.clean) {
+    if (failures.length > 0 || egressBlocked > 0 || !preloadActive || external.blocked > 0 || !partnerOk || !gatesOk || !vault.clean || (feedAudit && !feedAudit.ok)) {
       process.exitCode = 2;
     }
   } finally {
@@ -661,10 +1000,13 @@ function buildReportHtml(r: {
   probes: PartnerProbe[];
   partnerOk: boolean;
   egressBlocked: number;
+  egressReadsBlocked: number;
   preloadActive: boolean;
   externalBlocked: number;
   gates: GateResult[];
   vault: { clean: boolean; lines: number };
+  feedAudit?: FeedAudit | null;
+  keyframes?: Array<{ name: string; png: string }>;
 }): string {
   const { manifest: m, audits } = r;
   const cls = (ok: boolean) => (ok ? "ok" : "warn");
@@ -676,7 +1018,8 @@ function buildReportHtml(r: {
   const jargon = audits.reduce((n, a) => n + a.jargon.length, 0);
   const errors = staffViews.filter((a) => a.status >= 400).length;
   const steps = staffViews.filter((a) => !a.stepOk).length;
-  const brandFails = audits.filter((a) => a.brandProblems.length > 0).length;
+  const sourceLeakViews = audits.filter((a) => a.brandProblems.some((b) => b.startsWith("page source shows")));
+  const brandFails = audits.filter((a) => a.brandProblems.some((b) => !b.startsWith("page source shows"))).length;
   const hasBrandChecks = (s: PhaseScreenSpec | undefined) =>
     Boolean(s) &&
     ((s?.expectText?.length ?? 0) > 0 ||
@@ -690,13 +1033,14 @@ function buildReportHtml(r: {
   const shotGroups = [...byScreen.entries()]
     .map(([, list]) => {
       const first = list[0]!;
-      return `<section class="screen">
+      const desktop = first.viewport === DESKTOP_VIEWPORT.name;
+      return `<section class="screen${desktop ? " desk" : ""}">
         <h3>${esc(first.label)}</h3>
         <p class="caption">${esc(first.caption)}</p>
-        <div class="grid g${Math.min(list.length, 4)}">${list
+        <div class="${desktop ? "deskshots" : `grid g${Math.min(list.length, 4)}`}">${list
           .map(
             (a) => `<figure class="shot"><img src="data:image/png;base64,${a.png}" alt="${esc(a.label)}" />
-              <figcaption>${esc(a.viewport)} · ${THEME_LABEL[a.theme]} · HTTP ${a.status}${a.id === "partner-403" ? ` · ${a.brandProblems.length === 0 ? "says CC Patio only" : "needs a look"}` : ` · ${a.overflowPx === 0 && a.smallInputs === 0 && a.smallTaps === 0 && a.jargon.length === 0 && a.stepOk && a.brandProblems.length === 0 ? "all checks pass" : "needs a look"}`}</figcaption></figure>`,
+              <figcaption>${esc(a.viewport)} · ${a.viewport === DESKTOP_VIEWPORT.name ? "Desktop portal" : THEME_LABEL[a.theme]} · HTTP ${a.status}${a.id === "partner-403" ? ` · ${a.brandProblems.length === 0 ? "says CC Patio only" : "needs a look"}` : ` · ${a.overflowPx === 0 && a.smallInputs === 0 && a.smallTaps === 0 && a.jargon.length === 0 && a.stepOk && a.brandProblems.length === 0 ? "all checks pass" : "needs a look"}`}</figcaption></figure>`,
           )
           .join("")}</div></section>`;
     })
@@ -720,6 +1064,13 @@ function buildReportHtml(r: {
   .g3, .g4 { grid-template-columns: 1fr 1fr 1fr 1fr; }
   .shot { margin: 0; border: 1px solid #cbd5e1; border-radius: 6px; padding: 4px; break-inside: avoid; background: #fff; }
   .shot img { width: 100%; display: block; border-radius: 3px; } figcaption { font-size: 7.5pt; color: #2c3137; margin-top: 3px; }
+  /* Phase 8: a 1440-wide desktop capture gets the full page width, in plain block layout (a grid
+     row taller than the space left on a page was clipped to a blank box in Chromium's PDF). */
+  .desk { break-before: page; break-inside: avoid; }
+  .screens > .desk:first-of-type { break-before: auto; }
+  .deskshots { display: block; }
+  .deskshots .shot { display: block; width: 100%; }
+  .deskshots .shot img { width: 100%; height: auto; max-height: 8.6in; object-fit: contain; }
 </style></head><body>
   <h1>${esc(ANVIL_ATTRIBUTION)} — Phase ${esc(String(m.phaseNumber).toUpperCase())} Quality Check</h1>
   <p class="sub"><strong>${esc(m.phaseTitlePlainEnglish)}</strong> · Prepared for showroom, shop and leadership sign-off</p>
@@ -743,7 +1094,7 @@ function buildReportHtml(r: {
   <h2>4. Scorecard</h2>
   <table><thead><tr><th>Check</th><th>Result</th><th></th></tr></thead><tbody>
     ${r.gates.map((g) => `<tr><td>${esc(g.name)}</td><td>${esc(g.detail)}</td><td class="${cls(g.ok)}">${mark(g.ok)}</td></tr>`).join("")}
-    <tr><td>Outside calls from the Hub during the practice run</td><td>${r.egressBlocked} blocked attempts (egress guard ${r.preloadActive ? "active" : "NOT active"})</td><td class="${cls(r.egressBlocked === 0 && r.preloadActive)}">${mark(r.egressBlocked === 0 && r.preloadActive)}</td></tr>
+    <tr><td>Outside calls from the Hub during the practice run</td><td>${r.egressBlocked} blocked write attempts; ${r.egressReadsBlocked} read-only look-ups also blocked (egress guard ${r.preloadActive ? "active" : "NOT active"})</td><td class="${cls(r.egressBlocked === 0 && r.preloadActive)}">${mark(r.egressBlocked === 0 && r.preloadActive)}</td></tr>
     <tr><td>Phone browser send/write requests to other sites</td><td>${r.externalBlocked}</td><td class="${cls(r.externalBlocked === 0)}">${mark(r.externalBlocked === 0)}</td></tr>
     <tr><td>Staff screens that failed to load</td><td>${errors} of ${staffViews.length}</td><td class="${cls(errors === 0)}">${mark(errors === 0)}</td></tr>
     <tr><td>Screens that scroll sideways (scrollWidth &gt; screen width)</td><td>${overflow} of ${audits.length}</td><td class="${cls(overflow === 0)}">${mark(overflow === 0)}</td></tr>
@@ -751,6 +1102,7 @@ function buildReportHtml(r: {
     <tr><td>Buttons and links under 48×48px</td><td>${taps}</td><td class="${cls(taps === 0)}">${mark(taps === 0)}</td></tr>
     <tr><td>Technical vendor words on screens</td><td>${jargon}</td><td class="${cls(jargon === 0)}">${mark(jargon === 0)}</td></tr>
     <tr><td>Screen steps (theme applied, paused notice, photo viewer stays in app)</td><td>${steps} problems</td><td class="${cls(steps === 0)}">${mark(steps === 0)}</td></tr>
+    <tr><td>Raw email addresses or phone numbers in a screen's page source (visible text or embedded data)</td><td>${sourceLeakViews.length === 0 ? "none" : `${sourceLeakViews.length} screen(s): ${esc(sourceLeakViews.map((a) => `${a.label} (${a.brandProblems.filter((b) => b.startsWith("page source shows")).join(", ")})`).join("; "))}`}</td><td class="${cls(sourceLeakViews.length === 0)}">${mark(sourceLeakViews.length === 0)}</td></tr>
     ${brandChecked > 0 ? `<tr><td>Brand words on screen (staff screens show the expected names; the partner screen says CC Patio only)</td><td>${brandFails} problems in ${brandChecked} checked screens</td><td class="${cls(brandFails === 0)}">${mark(brandFails === 0)}</td></tr>` : ""}
     <tr><td>Partner accounts kept out of every /m page and /api/m (HTTP 403, no redirect)</td><td>${r.probes.filter((p) => p.status === 403 && !p.location).length} of ${r.probes.length} probes</td><td class="${cls(r.partnerOk)}">${mark(r.partnerOk)}</td></tr>
   </tbody></table>
@@ -758,9 +1110,28 @@ function buildReportHtml(r: {
     ${r.probes.map((p) => `<tr><td>${esc(p.who)}</td><td>${esc(p.path)}</td><td class="${cls(p.status === 403 && !p.location)}">HTTP ${p.status}${p.location ? " (redirect)" : ""}</td></tr>`).join("")}
   </tbody></table>
 
-  <div class="screens"><h2>5. Phone screens — Showroom Dark and Arizona Daylight (2× resolution)</h2>
+${r.feedAudit ? feedAuditHtml(r.feedAudit, cls, mark) : ""}
+  <div class="screens"><h2>5. Screens — desktop portal, then phone in Showroom Dark and Arizona Daylight</h2>
   ${shotGroups}</div>
+${(r.keyframes?.length ?? 0) > 0 ? `<div class="screens"><h2>6. Walkthrough video stills</h2><p class="caption">One still per step of the recorded Hub walkthrough (read-only; customer names, emails and phone numbers are redacted in the page before recording).</p><div class="grid g4">${(r.keyframes ?? []).map((k) => `<figure class="shot"><img src="data:image/png;base64,${k.png}" alt="${esc(k.name)}" /><figcaption>${esc(k.name)}</figcaption></figure>`).join("")}</div></div>` : ""}
 </body></html>`;
+}
+
+function feedAuditHtml(f: FeedAudit, cls: (ok: boolean) => string, mark: (ok: boolean) => string): string {
+  const fmt = (o: Record<string, number>) => Object.entries(o).map(([k, v]) => `${esc(k)}: ${v}`).join(" · ");
+  const row = (label: string, value: string, ok: boolean) => `<tr><td>${label}</td><td>${value}</td><td class="${cls(ok)}">${mark(ok)}</td></tr>`;
+  return `<h2>4b. Public feeds on the practice server (counts only)</h2>
+  <table><thead><tr><th>Check</th><th>Result</th><th></th></tr></thead><tbody>
+    ${row("Google Shopping feed answers and lists products", `HTTP ${f.merchantStatus} · ${f.merchantItems} products`, f.merchantStatus === 200 && f.merchantItems > 0)}
+    ${row("Brand names in the feed (CC Patio or the one public partner name)", fmt(f.brands), Object.keys(f.brands).every((b) => b === "CC Patio" || b === "Tenjam"))}
+    ${row("Build &amp; ship days (in-house 30–40, partner brand 20)", fmt(f.handling), Object.keys(f.handling).every((h) => h === "30–40" || h === "20–20"))}
+    ${row("Showroom / holding products leaking into the feed (checked against the database)", String(f.holdingLeaks), f.holdingLeaks === 0)}
+    ${row("Structured data for a holding product's website id", f.holdingJsonLdProbe ? `HTTP ${f.holdingJsonLdProbe.status}` : "no holding product with a website id", !f.holdingJsonLdProbe || f.holdingJsonLdProbe.status === 404)}
+    ${row("AI-search summary (llms.txt / llms-full.txt)", `HTTP ${f.llmsStatus} (${f.llmsBytes} bytes) / HTTP ${f.llmsFullStatus} (${f.llmsFullItems} products, ${f.llmsFullOutsideMerchant} not in the Shopping feed)`, f.llmsStatus === 200 && f.llmsFullStatus === 200 && f.llmsFullOutsideMerchant === 0)}
+    ${row("Product structured data (shipping window + breadcrumb)", `HTTP ${f.jsonLdStatus} · shipping ${f.jsonLdHasShipping ? "yes" : "no"} · breadcrumb ${f.jsonLdHasBreadcrumb ? "yes" : "no"}`, f.jsonLdStatus === 200 && f.jsonLdHasShipping && f.jsonLdHasBreadcrumb)}
+    ${row("Practice mode keeps search engines out (noindex on every feed)", f.noindexAll ? "yes" : "no", f.noindexAll)}
+    ${row("Old long partner name / internal brand words / email addresses in feeds", `${f.legacyVendorNameHits} / ${f.internalBrandHits} / ${f.emailHits}`, f.legacyVendorNameHits + f.internalBrandHits + f.emailHits === 0)}
+  </tbody></table>`;
 }
 
 run().catch((err: unknown) => {

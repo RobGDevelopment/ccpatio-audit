@@ -130,6 +130,8 @@ test.describe("embed-auth-ssr-stack-bar-hardening", () => {
 
     await page.getByTestId("portal-tab-products").click();
     // Readiness is a single select (metal-white), not a duplicate pill strip.
+    // Phase 8: it sits under "More filters & views" (portal-advanced-filters), one click away.
+    await page.getByTestId("portal-advanced-filters").locator("summary").click();
     await expect(page.getByTestId("portal-readiness-select")).toBeVisible();
     await expect(page.getByTestId("portal-status-filters")).toHaveCount(0);
     await expect(page.getByTestId("portal-readiness-filters")).toHaveCount(0);

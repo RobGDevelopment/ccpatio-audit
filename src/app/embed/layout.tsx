@@ -12,6 +12,11 @@ import {
 } from "@/lib/embed-auth";
 import { EmbedSessionProvider } from "@/components/embed/EmbedSessionProvider";
 import { EmbedTopBarSignOutButton } from "@/components/embed/EmbedTopBarSignOutButton";
+import {
+  EmbedSystemStatusProvider,
+  EmbedSystemStatusStrip,
+} from "@/components/embed/EmbedSystemStatus";
+import { displayNameFromEmail } from "@/lib/privacy/actor-display-name";
 import { shouldHideInternalLedgerPillsForEmbedTopBar } from "@/lib/internal-route-guard";
 import {
   buildEnvGuardrailsBadgeSnapshot,
@@ -25,14 +30,10 @@ function modePillClass(mode: "log" | "live"): string {
     : "border-slate-600 bg-slate-800/80 text-slate-300";
 }
 
-function EmbedEnvironmentBadge({
-  signedInEmail,
-  hideInternalLedgerPills,
-}: {
-  signedInEmail: string | null;
-  hideInternalLedgerPills: boolean;
-}) {
-  const snap = buildEnvGuardrailsBadgeSnapshot();
+function wooTargetLabelFor(snap: ReturnType<typeof buildEnvGuardrailsBadgeSnapshot>): {
+  wooClass: ReturnType<typeof classifyWooTargetEnvironment>;
+  wooLabel: string;
+} {
   const wooClass = classifyWooTargetEnvironment(snap.wooEnvHost);
   const wooLabel =
     wooClass === "Unknown"
@@ -40,6 +41,20 @@ function EmbedEnvironmentBadge({
         ? `Woo · ${snap.wooEnvHost}`
         : "Woo · not configured"
       : `Woo · ${wooClass}${snap.wooEnvHost ? ` · ${snap.wooEnvHost}` : ""}`;
+  return { wooClass, wooLabel };
+}
+
+/**
+ * Full environment & ledger pills. Phase 8: shown only when someone opens "System Status"
+ * (layout strip, or the Master Catalog System Pulse bar), not as a permanent strip.
+ */
+function EmbedEnvironmentBadge({
+  hideInternalLedgerPills,
+}: {
+  hideInternalLedgerPills: boolean;
+}) {
+  const snap = buildEnvGuardrailsBadgeSnapshot();
+  const { wooClass, wooLabel } = wooTargetLabelFor(snap);
 
   return (
     <div
@@ -104,20 +119,25 @@ function EmbedEnvironmentBadge({
           </span>
         </>
       ) : null}
-      {signedInEmail ? (
-        <div
-          className="ml-auto flex items-center gap-2"
-          data-testid="embed-topbar-session"
-        >
-          <span
-            className="rounded border border-slate-700 bg-slate-900/80 px-2 py-0.5 text-[10px] font-medium text-slate-200"
-            data-testid="embed-topbar-user-email"
-          >
-            {signedInEmail}
-          </span>
-          <EmbedTopBarSignOutButton />
-        </div>
-      ) : null}
+    </div>
+  );
+}
+
+/**
+ * Phase 8 (O-6): the signed-in user is shown by display name only. The email itself never
+ * reaches the page (the testid is kept for existing hooks).
+ */
+function EmbedTopBarSession({ signedInEmail }: { signedInEmail: string | null }) {
+  if (!signedInEmail) return null;
+  return (
+    <div className="flex items-center gap-2" data-testid="embed-topbar-session">
+      <span
+        className="rounded border border-slate-700 bg-slate-900/80 px-2 py-0.5 text-[10px] font-medium text-slate-200"
+        data-testid="embed-topbar-user-email"
+      >
+        {displayNameFromEmail(signedInEmail)}
+      </span>
+      <EmbedTopBarSignOutButton />
     </div>
   );
 }
@@ -191,16 +211,23 @@ export default async function EmbedLayout({
 
   const { signedInEmail, hideInternalLedgerPills } =
     await resolveEmbedTopBarContext(embedClaims);
+  const snap = buildEnvGuardrailsBadgeSnapshot();
+  const { wooClass, wooLabel } = wooTargetLabelFor(snap);
 
   return (
     <EmbedSessionProvider embedToken={embedToken}>
-      <div className="flex h-[100dvh] max-h-[100dvh] min-h-0 flex-col overflow-hidden bg-[#0b0f17] text-slate-100">
-        <EmbedEnvironmentBadge
-          signedInEmail={signedInEmail}
-          hideInternalLedgerPills={hideInternalLedgerPills}
-        />
-        <div className="flex min-h-0 flex-1 flex-col">{children}</div>
-      </div>
+      <EmbedSystemStatusProvider
+        hubEnvironment={snap.hubEnvironment}
+        storeTargetLabel={wooLabel}
+        storeEnvironment={wooClass}
+        statusPills={<EmbedEnvironmentBadge hideInternalLedgerPills={hideInternalLedgerPills} />}
+        userControls={<EmbedTopBarSession signedInEmail={signedInEmail} />}
+      >
+        <div className="flex h-[100dvh] max-h-[100dvh] min-h-0 flex-col overflow-hidden bg-[#0b0f17] text-slate-100">
+          <EmbedSystemStatusStrip />
+          <div className="flex min-h-0 flex-1 flex-col">{children}</div>
+        </div>
+      </EmbedSystemStatusProvider>
     </EmbedSessionProvider>
   );
 }

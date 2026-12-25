@@ -1,0 +1,154 @@
+{
+  "phaseNumber": 7,
+  "phaseTitlePlainEnglish": "Build and ship lead times, one Tenjam brand name, a strict live-only feed gate and WordPress plugin v1.8.23",
+  "executiveSummary": "Phase 7 lets staff set how long each product takes to build and ship, from one place on the desktop catalog. In-house furniture defaults to 30 to 40 business days (Built to order in 6 to 8 weeks) and partner-brand pieces to 20 business days; a setting for one product beats its family, then its brand, then the default. Partners can read lead times but every change they try is refused. The new times flow to the Google product feed, the per-product structured data, llms.txt and the website plugin. Every public feed and storefront label now says Tenjam instead of the longer legacy vendor name. Public feeds only list products that are live on the website (the Phase 1 group); a showroom-hold product joins only after it is complete, approved by Mia and pushed live from the Hub, because that live push moves it to Phase 1. Anything else is held back with the reason Not live on website yet. A showroom-hold product that passes every check and is approved by Mia can now be pushed live, and only a successful live push moves it to the Phase 1 group. WordPress plugin v1.8.23 applies each 3D swatch texture once per tap, can print the Hub structured data and serve llms.txt behind two switches that start OFF, and shows the build and ship time under the price. One additive migration (0101) is written and journaled at idx 103 but not applied; until then lead-time editing says the database update is pending and the defaults are used.",
+  "whatWasBuilt": [
+    "Build & Ship Lead Times studio on the desktop catalog and a lead-time line in every product drawer, with in-house 30–40 and partner-brand 20 business-day defaults and product → family → brand → default precedence.",
+    "Lead-time saves limited to internal catalog approvers and Hub admins (partners get HTTP 403), written to the activity log, with the website pull feed refreshed and a 1-click website send that stays locked in Practice.",
+    "Additive migration 0101 (catalog_lead_time_rules) with row-level security on and public access revoked, journaled at idx 103 and not applied, plus a cached pre-migration probe so nothing fails before the upgrade.",
+    "Tenjam brand unification across the Google product feed, structured data, llms.txt and llms-full.txt, and an audited, repeat-safe rename action for the vendor table (not run).",
+    "Strict live-only (Phase 1) feed gate, a certified showroom-hold → live push promotion that only happens after a successful live push, and WordPress plugin v1.8.23 (single-apply 3D textures, structured data and llms.txt switches that start OFF, lead-time badge)."
+  ],
+  "bugsCaughtAndRepaired": [
+    {
+      "titlePlainEnglish": "In-house furniture could show a 20-day handling time",
+      "whatHappened": "The Google feed handling time came from one shared setting, so in-house built-to-order furniture could show the same short window as partner pieces.",
+      "howRepaired": "Handling time now comes from each product's own lead time: 30 to 40 days in-house and 20 days for partner brands unless staff set something else."
+    },
+    {
+      "titlePlainEnglish": "Showroom-hold products could not reach the website",
+      "whatHappened": "A showroom-hold product that was complete and approved by Mia was still blocked from the website push, so it could never become live.",
+      "howRepaired": "Such a product can now be pushed live after every check passes, and it moves to the Phase 1 group only after the live push succeeds. Practice runs never move it."
+    },
+    {
+      "titlePlainEnglish": "One 3D swatch tap could apply the same texture four times",
+      "whatHappened": "Several storefront listeners each re-applied the same fabric texture on a single tap, which wasted work on the product page.",
+      "howRepaired": "Plugin v1.8.23 applies an identical texture once per screen frame; a different texture still applies right away."
+    },
+    {
+      "titlePlainEnglish": "Stage 4 review: an old website push could slip a showroom-hold product into the feeds",
+      "whatHappened": "The feeds also listed showroom-hold products that had a website id and an old successful push on record. One real product was approved and pushed in early December while still on hold, and only a missing photo kept it out.",
+      "howRepaired": "Feeds now list Phase 1 products only. A showroom-hold product joins after a live Hub push moves it to Phase 1."
+    },
+    {
+      "titlePlainEnglish": "Stage 4 review: website pushes ignored the partner brand when picking a lead time",
+      "whatHappened": "The website push looked for the brand in the wrong place, so a brand lead time never applied there and some partner pieces could get the 30–40 day in-house window on the website while the feeds said 20.",
+      "howRepaired": "The push now reads the brand the same way the feeds do."
+    },
+    {
+      "titlePlainEnglish": "Stage 4 review: family lead times were missing from the feeds",
+      "whatHappened": "A lead time set for a product family reached the website but not the Google feed, structured data or llms-full.txt, which kept the in-house default.",
+      "howRepaired": "The feeds now apply family lead times to every size under the same website product, after any single-product setting."
+    },
+    {
+      "titlePlainEnglish": "Stage 4 review: smaller fixes",
+      "whatHappened": "A showroom-hold product could be promoted without customer copy; spellings like TenjamBaja were not cleaned up; prices in llms.txt lost the dollar sign; product structured data had no breadcrumb; one migration rule would get a different name in the database than in the code; a raw push error could show in the lead-time send; and a later 3D script could make the texture guard wrap twice.",
+      "howRepaired": "Each is fixed and covered by a new automated test (tests/phase7-stage4-qc-repairs.test.ts). The plugin's two new switches are now loaded with WordPress's other settings, so they don't add a database read to each page view."
+    }
+  ],
+  "safetySwitches": [
+    {
+      "label": "Search feeds mode",
+      "currentMode": "Practice run (log)",
+      "statusNote": "Feeds are served as no-store and noindex until ALL_EO_MODE is set to live."
+    },
+    {
+      "label": "Catalog publish modes",
+      "currentMode": "Log mode (QA)",
+      "statusNote": "The lead-time website send and every website push answer Practice (HTTP 423); zero outbound writes to WooCommerce or WordPress."
+    },
+    {
+      "label": "Plugin structured data and llms.txt switches",
+      "currentMode": "Off after upload",
+      "statusNote": "Installing v1.8.23 changes nothing until an owner ticks a switch in WP Admin."
+    },
+    {
+      "label": "Email sign-in codes",
+      "currentMode": "Off",
+      "statusNote": "No sign-in code emails can be sent during QA."
+    }
+  ],
+  "stillProtected": [
+    "Migration 0101 is written and journaled at idx 103 but not applied; lead-time editing shows a plain database-update-pending note and the defaults are used.",
+    "The Tenjam vendor rename is an audited action that was not run against the live catalog; no migration file changes data.",
+    "Checkout shipping quotes, add-on cart pricing, the 32 finish swatches, orders, payments and ledger code are unchanged.",
+    "External partners remain blocked on every /m and /api/m route with HTTP 403 and no redirect, and can only read lead times.",
+    "Zero outbound writes to Google Merchant, WooCommerce, WordPress, HighLevel, Katana, Clover, QuickBooks, FedEx or live storage buckets.",
+    "Feeds were cross-checked against the database on the practice server: every listed product is in the Phase 1 group, and a showroom-hold product's website id gets no structured data (HTTP 404)."
+  ],
+  "screens": [
+    {
+      "id": "desktop-lead-time-studio",
+      "labelPlainEnglish": "Desktop catalog — Build & Ship Lead Times",
+      "captionPlainEnglish": "The Build & Ship Lead Times studio: in-house 30–40 business days (Built to order in 6–8 weeks), partner brand 20 business days, and a plain note that editing switches on after the database update.",
+      "urlPath": "/embed/admin/master-catalog",
+      "desktop": true,
+      "desktopAction": "lead-time-studio",
+      "expectText": [
+        "Build & Ship Lead Times",
+        "30–40 business days",
+        "20 business days"
+      ]
+    },
+    {
+      "id": "desktop-drawer-lead-time",
+      "labelPlainEnglish": "Desktop catalog — product drawer lead time",
+      "captionPlainEnglish": "The product drawer for FIN-OCN-SID-TAB-36X36 shows its build and ship time and where it comes from.",
+      "urlPath": "/embed/admin/master-catalog",
+      "desktop": true,
+      "desktopAction": "product-drawer",
+      "drawerSku": "FIN-OCN-SID-TAB-36X36",
+      "expectText": [
+        "Build & ship time"
+      ]
+    },
+    {
+      "id": "desktop-sync-health-plugin",
+      "labelPlainEnglish": "Desktop catalog — Sync & Health shows plugin v1.8.23",
+      "captionPlainEnglish": "Sync & Health names the WordPress plugin to use: ccpatio-hub-shipping.zip v1.8.23.",
+      "urlPath": "/embed/admin/master-catalog",
+      "desktop": true,
+      "desktopAction": "sync-health",
+      "expectText": [
+        "ccpatio-hub-shipping.zip v1.8.23"
+      ]
+    },
+    {
+      "id": "apps-feeds-card",
+      "labelPlainEnglish": "Apps — Storefront Quality & Feeds card",
+      "captionPlainEnglish": "The Apps screen scrolled to the Storefront Quality & Feeds card: products ready, products held back with the reason in plain words (including Not live on website yet), and 3D stand-ins kept out.",
+      "urlPath": "/m/apps",
+      "expectText": [
+        "Storefront Quality & Feeds"
+      ],
+      "expectSelectorCount": [
+        {
+          "selector": "[data-m-app-tile=\"feeds\"]",
+          "exact": 1
+        }
+      ],
+      "scrollToSelector": "[data-m-app-tile=\"feeds\"]"
+    }
+  ],
+  "partnerDeniedPaths": [
+    "/m",
+    "/m/products",
+    "/m/apps",
+    "/m/apps/team",
+    "/m/capture",
+    "/api/m/products",
+    "/api/m/photos/sign",
+    "/m/docs",
+    "/m/review",
+    "/api/m/review/decide",
+    "/m/delivery",
+    "/api/m/delivery/30959",
+    "/api/m/diagnostics/feeds",
+    "/m/products/QA-SKU-INVALID",
+    "/api/m/photos/commit",
+    "/api/m/docs/customer",
+    "/api/m/docs/private/qa-doc/qa.pdf",
+    "/m/delivery/30959",
+    "/m/open"
+  ]
+}

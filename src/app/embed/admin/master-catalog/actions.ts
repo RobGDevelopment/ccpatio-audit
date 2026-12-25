@@ -1,6 +1,7 @@
 "use server";
 
 import { getDb } from "@/server/db/client";
+import { actorDisplayName } from "@/lib/privacy/actor-display-name";
 import { PARTNER_LIVE_PUSH_DENIED_MESSAGE } from "@/lib/partner-live-push-message";
 import { createClient } from "@/utils/supabase/server";
 import { commercialOverrideAllowed } from "@/server/quotes/override-role";
@@ -3113,7 +3114,15 @@ async function buildHubParentForFamilyPush(input: {
   seedSku: string;
   dryRun: boolean;
 }): Promise<
-  | { ok: true; parent: HubParentInput; childSkus: string[]; hasHighResMedia: boolean; familyTitle: string }
+  | {
+      ok: true;
+      parent: HubParentInput;
+      childSkus: string[];
+      hasHighResMedia: boolean;
+      familyTitle: string;
+      /** Phase 7: certified holding SKUs a successful live push promotes to phase_1. */
+      promotedHoldingSkus: string[];
+    }
   | { ok: false; error: string }
 > {
   const cards = buildCertifiedWebsiteFamilies(input.listings);
@@ -3207,11 +3216,20 @@ async function buildHubParentForFamilyPush(input: {
             : null,
       heroImageUrl: l.imageUrl,
       variationLabel,
+      // Stage 4 QC: Copy ✓ for the certified-holding promotion (curated customer copy, never a title fallback).
+      hasCuratedCopy: Boolean(
+        l.marketingDescription?.trim() || (l as { seoDescription?: string | null }).seoDescription?.trim(),
+      ),
     };
   };
 
-  const publishGateRows = allFamilyRows.map(toGateRow);
+  // Phase 7 (Workstream 3C): a certified holding row that passes every readiness check (explicit
+  // mia_approval_status = approved, net dims, price, clean hero, no open blocking card) is pushed as
+  // phase_1. Its launch_phase is promoted only after a successful live push (pushSkuToWoo).
+  const { withCertifiedHoldingPromotion } = await import("@/server/ecommerce/holding-promotion");
+  const publishGateRows = await withCertifiedHoldingPromotion(allFamilyRows.map(toGateRow));
   const publishGate = evaluateParentWooPublishGate(publishGateRows);
+  const promotedHoldingSkus = publishGate.promotedHoldingSkus ?? [];
   const variationRows =
     publishGate.phase1Rows.length > 0
       ? allFamilyRows.filter((l) =>
@@ -3455,10 +3473,25 @@ async function buildHubParentForFamilyPush(input: {
     sku: parentSku,
     productType: isVariable ? "variable" : "simple",
     commerceMode: resolveCommerceMode({
-      launchPhase: seed.launchPhase,
+      launchPhase: promotedHoldingSkus.some((s) => s.toUpperCase() === seed.globalSku.toUpperCase())
+        ? "phase_1"
+        : seed.launchPhase,
       heroImageUrl: seed.imageUrl,
       globalSku: seed.globalSku,
     }),
+    // Phase 7: Build & Ship lead time (Lead-Time Studio rule or in-house 30–40 / third-party 20).
+    leadTimeMeta: await (async () => {
+      const { resolveLeadTimeMetaForPush } = await import("@/server/ecommerce/lead-time-service");
+      return resolveLeadTimeMetaForPush({
+        globalSku: seed.globalSku,
+        familySku: anchor.globalSku,
+        // Stage 4 QC: the vendor lives on `thirdParty.vendorName` (EcommerceListing has no top-level
+        // `vendorName`), so vendor rules and the 3P default apply on the Woo push like in the feeds.
+        vendorName: seed.thirdParty?.vendorName ?? null,
+        productName: seed.productName,
+        collectionLabel: seed.collectionLabel,
+      });
+    })(),
     surfaceProfile,
     name: familyTitle,
     // P0-4: Correct copy mapping — description = marketingDescription, shortDescription = shortDescription
@@ -3571,6 +3604,7 @@ async function buildHubParentForFamilyPush(input: {
     childSkus: variationRows.map((s) => s.globalSku),
     hasHighResMedia,
     familyTitle,
+    promotedHoldingSkus,
   };
 }
 
@@ -3719,6 +3753,25 @@ export async function pushSkuToWoo(
       productId: result.productId,
       ok: true,
     });
+    // Phase 7 (Workstream 3C): a successful LIVE push (Practice already returned above) of a
+    // published parent promotes its certified holding rows to phase_1. The channel_sync success
+    // row written just above is the recorded live sync.
+    let promotedToPhase1: string[] = [];
+    const { holdingSkusToPromoteAfterPush } = await import(
+      "@/server/ecommerce/woo-parent-publish-gate-pure"
+    );
+    const toPromote = holdingSkusToPromoteAfterPush(
+      { canPublish: true, promotedHoldingSkus: built.promotedHoldingSkus },
+      { live: catalogLock.allowed && built.parent.status === "publish" && Boolean(result.productId), ok: true },
+    );
+    if (toPromote.length > 0) {
+      const { promoteHoldingListingsAfterLivePush } = await import("@/server/ecommerce/holding-promotion");
+      const { resolvePortalActorLabel } = await import("@/server/ecommerce/portal-audit-log");
+      promotedToPhase1 = await promoteHoldingListingsAfterLivePush(toPromote, {
+        email: session.email,
+        label: String(resolvePortalActorLabel(session.email, session.name)),
+      });
+    }
     // PR #43: schedule Sentinel Tier-1 family scan 15s after successful Sync Family.
     if (result.productId) {
       try {
@@ -3745,6 +3798,7 @@ export async function pushSkuToWoo(
       childSkus: built.childSkus,
       familyTitle: built.familyTitle,
       updatedWooProductIds: updated,
+      promotedToPhase1,
     };
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : "Woo push failed";
@@ -4583,7 +4637,8 @@ function toFinishAssetView(r: Awaited<ReturnType<typeof listFinishAssets>>[numbe
     textureWidthPx: r.texture_width_px ?? null,
     textureHeightPx: r.texture_height_px ?? null,
     qualityStatus: r.quality_status,
-    uploadedBy: r.uploaded_by,
+    // Phase 8 (O-6): a display name, never the uploader's email (sentinels pass through).
+    uploadedBy: actorDisplayName(r.uploaded_by),
     updatedAt: r.updated_at.toISOString(),
     vendorSku: r.vendor_sku ?? null,
   };
@@ -5680,7 +5735,7 @@ export async function getProduct3dSlots(
         usdzUrl: row.usdz,
         posterUrl: row.poster,
         fileSize: row.size,
-        uploadedBy: row.by,
+        uploadedBy: actorDisplayName(row.by),
         updatedAt: row.at ? row.at.toISOString() : null,
         materialSlots: normalizeMaterialSlots(row.slots),
         sha256,

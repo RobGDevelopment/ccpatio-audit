@@ -29,6 +29,7 @@ import {
 } from "./actions";
 import { moveGalleryUrl } from "@/server/ecommerce/gallery-curation-pure";
 import ComparisonApprovalPanel from "./ComparisonApprovalPanel";
+import { LeadTimeDrawerControl } from "./LeadTimeStudioModal";
 import {
   disambiguateSiblingVariationLabels,
   formatConsumerVariationLabel,
@@ -1349,6 +1350,12 @@ export default function PortalProductDrawer({
             </p>
           ) : null}
           <div className="space-y-4">
+            <LeadTimeDrawerControl
+              sku={sku}
+              productName={initialListing?.productName ?? null}
+              embedToken={embedToken}
+              onToast={(m) => onToast?.(m)}
+            />
             <ComparisonApprovalPanel
               parentSku={sku}
               childSkus={view?.childSkus ?? []}

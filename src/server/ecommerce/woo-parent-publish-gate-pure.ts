@@ -35,6 +35,18 @@ export type PublishGateListingRow = {
   heroImageUrl?: string | null;
   /** Pre-computed consumer-facing variation / config label for dupe checks. */
   variationLabel?: string | null;
+  /**
+   * Phase 7: true when this row was a Phase 2 (Showroom / Holding) listing that passed every
+   * readiness check with an explicit `mia_approval_status = approved` and is being pushed live
+   * as phase_1 (see `applyCertifiedHoldingPromotion`). Its `launch_phase` is promoted to
+   * `phase_1` only after a successful live (non-Practice) push.
+   */
+  promotedFromHolding?: boolean;
+  /**
+   * Stage 4 QC: true when the listing carries curated customer copy (marketing or SEO description).
+   * Required (Copy ✓) before a holding row may be promoted; ignored for rows already on phase_1.
+   */
+  hasCuratedCopy?: boolean | null;
 };
 
 export type PublishGateChecklistItem = {
@@ -58,6 +70,8 @@ export type ParentWooPublishGateResult = {
   phase1Rows: PublishGateListingRow[];
   /** Later / non-phase_1 siblings that must never be pushed as Woo variations. */
   strippedLaterSkus: string[];
+  /** Phase 7: certified holding rows in `phase1Rows` that a successful live push promotes. */
+  promotedHoldingSkus?: string[];
 };
 
 export function normalizeMiaApprovalStatus(
@@ -303,7 +317,65 @@ export function evaluateParentWooPublishGate(
     checklist,
     phase1Rows,
     strippedLaterSkus,
+    promotedHoldingSkus: phase1Rows.filter((r) => r.promotedFromHolding === true).map((r) => r.globalSku),
   };
+}
+
+/**
+ * Phase 7 (Workstream 3C): a Phase 2 (Showroom / Holding) row may go live — no holding deadlock —
+ * only when ALL hold: active, not archived, the explicit `ecommerce_listings.mia_approval_status`
+ * column is `approved` (never the stale `mia_phase1_approved` attribute alone), complete net
+ * dimensions, retail price > $25, curated customer copy, a clean (non-CAD) Hub hero photo, and no open blocking catalog
+ * review card. `blockedSkus === null` (review queue unreadable) fails closed: nothing is promoted.
+ */
+export function isCertifiedHoldingPromotable(
+  row: PublishGateListingRow,
+  input: { miaApprovalColumn: string | null | undefined; blockedSkus: ReadonlySet<string> | null },
+): boolean {
+  if (input.blockedSkus == null) return false;
+  if (row.archivedAt != null && String(row.archivedAt).trim() !== "") return false;
+  if (row.isActive === false) return false;
+  if (isActivePhase1Listing(row)) return false;
+  if (String(input.miaApprovalColumn ?? "").trim().toLowerCase() !== "approved") return false;
+  if (!hasCompleteNetDimensions(row)) return false;
+  if (!hasValidRetailPrice(row)) return false;
+  // Stage 4 QC: Copy ✓ — curated customer copy must exist (fail closed when unknown).
+  if (row.hasCuratedCopy !== true) return false;
+  if (!isCleanConsumerHeroUrl(row.heroImageUrl)) return false;
+  if (input.blockedSkus.has(row.globalSku.trim().toUpperCase())) return false;
+  return true;
+}
+
+/**
+ * Returns gate rows where every promotable holding row is presented as `phase_1` with
+ * `promotedFromHolding: true`. Non-promotable rows are returned unchanged (still stripped).
+ * Pure: the database `launch_phase` is changed only by the caller after a successful live push.
+ */
+export function applyCertifiedHoldingPromotion(
+  rows: readonly PublishGateListingRow[],
+  input: {
+    miaApprovalColumnBySku: ReadonlyMap<string, string | null | undefined>;
+    blockedSkus: ReadonlySet<string> | null;
+  },
+): PublishGateListingRow[] {
+  return rows.map((row) => {
+    const mia = input.miaApprovalColumnBySku.get(row.globalSku.trim().toUpperCase());
+    return isCertifiedHoldingPromotable(row, { miaApprovalColumn: mia, blockedSkus: input.blockedSkus })
+      ? { ...row, launchPhase: "phase_1", miaApprovalStatus: "approved", promotedFromHolding: true }
+      : row;
+  });
+}
+
+/**
+ * Phase 7: SKUs whose `launch_phase` may be promoted to `phase_1` after a push. Empty unless the
+ * push really went live (`live === true`, i.e. not Practice / dry-run) and the gate allowed publish.
+ */
+export function holdingSkusToPromoteAfterPush(
+  gate: Pick<ParentWooPublishGateResult, "canPublish" | "promotedHoldingSkus">,
+  outcome: { live: boolean; ok: boolean },
+): string[] {
+  if (!outcome.live || !outcome.ok || !gate.canPublish) return [];
+  return [...new Set((gate.promotedHoldingSkus ?? []).map((s) => s.trim().toUpperCase()))];
 }
 
 /**

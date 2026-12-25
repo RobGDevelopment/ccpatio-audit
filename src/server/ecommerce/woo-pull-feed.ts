@@ -42,7 +42,16 @@ import {
   ecommerce_storefront_addons,
   finished_goods_catalog,
   sku_mappings,
+  third_party_sources,
 } from "@/server/db/schema";
+import {
+  resolveLeadTime,
+  resolveLeadTimeOriginKind,
+  wooLeadTimeMeta,
+  type LeadTimeRuleIndex,
+  type WooLeadTimeMeta,
+} from "@/server/ecommerce/lead-time-rules-pure";
+import { loadLeadTimeRules } from "@/server/ecommerce/lead-time-service";
 import {
   dedupeGalleryImageUrls,
   formatWarrantySummary,
@@ -226,7 +235,7 @@ export type WooPullFeedFamily = {
   customerDocuments: ResolvedCustomerDocument[];
   _ccpatio_documents_json: string;
   variations: WooPullFeedFamilyVariation[];
-};
+} & WooLeadTimeMeta;
 
 /**
  * Resolve family-level Woo product description for the pull-feed importer.
@@ -668,7 +677,7 @@ export type WooPullFeedBundle = {
     _ccpatio_addons_exclusive: true;
     customerDocuments: ResolvedCustomerDocument[];
     _ccpatio_documents_json: string;
-  }>;
+  } & WooLeadTimeMeta>;
 };
 
 const ADDONS = [
@@ -718,6 +727,59 @@ function canonicalPriceForProduct(p: ProductSSOT): number | null {
     aluminumMsrp: p.aluminumMsrp,
     fixture: loadMiaAluminumFixture(),
   }).price;
+}
+
+/** Phase 7: Lead-Time Studio rules + third-party vendor names for the feed's lead-time meta. */
+export type PullFeedLeadTimeContext = {
+  index: LeadTimeRuleIndex;
+  vendorBySku: Map<string, string>;
+};
+
+export const PULL_FEED_VENDOR_ROW_LIMIT = 5000;
+
+/** Never throws: any read problem (incl. 0101 not applied) means built-in defaults only. */
+export async function loadPullFeedLeadTimeContext(): Promise<PullFeedLeadTimeContext> {
+  const vendorBySku = new Map<string, string>();
+  let index: LeadTimeRuleIndex = new Map();
+  try {
+    index = (await loadLeadTimeRules()).index;
+  } catch {
+    index = new Map();
+  }
+  try {
+    const rows = await getDb()
+      .select({ globalSku: third_party_sources.global_sku, vendorName: third_party_sources.vendor_name })
+      .from(third_party_sources)
+      .limit(PULL_FEED_VENDOR_ROW_LIMIT);
+    for (const r of rows) {
+      if (typeof r.globalSku === "string" && typeof r.vendorName === "string" && r.vendorName.trim()) {
+        vendorBySku.set(r.globalSku.trim().toUpperCase(), r.vendorName);
+      }
+    }
+  } catch {
+    // defaults only
+  }
+  return { index, vendorBySku };
+}
+
+/** Pure: lead-time meta for one SKU (global_sku → family_sku → vendor → origin default). */
+export function pullFeedLeadTimeMeta(
+  ctx: PullFeedLeadTimeContext,
+  input: { globalSku: string; familySku?: string | null; productName?: string | null; collectionLabel?: string | null },
+): WooLeadTimeMeta {
+  const vendorName = ctx.vendorBySku.get(input.globalSku.trim().toUpperCase()) ?? null;
+  const originKind = resolveLeadTimeOriginKind({
+    globalSku: input.globalSku,
+    vendorName,
+    productName: input.productName,
+    collectionLabel: input.collectionLabel,
+  });
+  return wooLeadTimeMeta(
+    resolveLeadTime(
+      { globalSku: input.globalSku, familySku: input.familySku ?? null, vendorName, originKind },
+      ctx.index,
+    ),
+  );
 }
 
 export type BuildWooPullFeedOptions = {
@@ -1273,6 +1335,9 @@ export async function buildWooPullFeedBundle(
   const bySku = new Map(products.map((p) => [p.globalSku, p]));
   const commerceModeBySku = new Map<string, CommerceMode>();
 
+  // Phase 7: Build & Ship lead times (Lead-Time Studio rules, else defaults) on every family / SKU.
+  const leadCtx = await loadPullFeedLeadTimeContext();
+  const familyAnchorBySku = new Map<string, string>();
   const familiesMapped = productFamilies.map((card): WooPullFeedFamily | null => {
     // Exclude -PARENT / synthetic grouping shells from variations[] — parentSku stays on family.
     const purchasableChildren = card.children.filter(
@@ -1566,6 +1631,13 @@ export async function buildWooPullFeedBundle(
       card.familyKey === WOO_PULL_FEED_BROOKLYN_CORNER_SOFA_PARENT_KEY
         ? "Brooklyn Corner Sofa"
         : card.familyTitle;
+    for (const ch of card.children) familyAnchorBySku.set(ch.globalSku.trim().toUpperCase(), anchorSku);
+    const familyLeadMeta = pullFeedLeadTimeMeta(leadCtx, {
+      globalSku: anchorSku,
+      familySku: anchorSku,
+      productName: seed?.productNameRaw ?? seedListing?.product_name ?? card.familyTitle,
+      collectionLabel: seedListing?.collection_label ?? null,
+    });
     const family: WooPullFeedFamily = {
       type: isVariable ? ("variable" as const) : ("simple" as const),
       familyKey: card.familyKey,
@@ -1610,6 +1682,7 @@ export async function buildWooPullFeedBundle(
       customerDocuments: familyDocs,
       _ccpatio_documents_json: JSON.stringify(familyDocs),
       variations: axisScopedVariations,
+      ...familyLeadMeta,
     };
     return family;
   });
@@ -1763,6 +1836,12 @@ export async function buildWooPullFeedBundle(
       _ccpatio_addons_exclusive: WOO_ADDONS_EXCLUSIVE_META,
       customerDocuments: skuDocs,
       _ccpatio_documents_json: JSON.stringify(skuDocs),
+      ...pullFeedLeadTimeMeta(leadCtx, {
+        globalSku: p.globalSku,
+        familySku: familyAnchorBySku.get(p.globalSku.trim().toUpperCase()) ?? null,
+        productName: p.productNameRaw,
+        collectionLabel: p.collectionLabel,
+      }),
     };
   });
 

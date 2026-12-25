@@ -47,7 +47,8 @@ test.describe("woocommerce payload pricing integrity", () => {
       await expect(page.getByTestId("pending-commit-bar")).toHaveCount(0);
     }
 
-    // Archived filter lives on the readiness <select> (metal-white).
+    // Archived filter lives on the readiness <select> (metal-white), under "More filters & views" (Phase 8).
+    await page.getByTestId("portal-advanced-filters").locator("summary").click();
     const readiness = page.getByTestId("portal-readiness-select");
     await expect(readiness).toBeVisible();
     await expect(readiness.locator('option[value="archived"]')).toHaveCount(1);
@@ -55,7 +56,10 @@ test.describe("woocommerce payload pricing integrity", () => {
     // Staging push batch under DOWNSTREAM_MUTATIONS=false
     await page.getByTestId("workspace-view-sync").click();
     await page.getByTestId("portal-tab-sync").click();
+    // Phase 8: live pushes sit in the collapsed Live Production Actions zone and ask for a confirm.
+    await page.getByTestId("sync-live-actions-zone-toggle").click();
     await expect(page.getByTestId("push-catalog-staging")).toBeVisible();
+    page.once("dialog", (dialog) => void dialog.accept());
     await page.getByTestId("push-catalog-staging").click();
     // Simulation should toast / note without "Listing not found."
     await expect

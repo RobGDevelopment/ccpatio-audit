@@ -260,7 +260,9 @@ describe("Phase 6 · migration 0100 and journal", () => {
       breakpoints: true,
     });
     expect(e.when).toBeGreaterThan(1798470000000);
-    expect(journal.entries).toHaveLength(i99 + 2);
+    // Phase 7 appends 0101 (idx 103) after 0100; nothing else follows.
+    expect(journal.entries).toHaveLength(i99 + 3);
+    expect(journal.entries[i99 + 2]).toMatchObject({ idx: 103, tag: "0101_catalog_lead_time_rules" });
     expect(read("src/server/db/migrations/meta/_journal.json")).not.toContain("\r");
   });
 
@@ -541,21 +543,24 @@ describe("Phase 6 · Merchant XML", () => {
     expect(xmlEscape("a&b<c>d\"e'f\u0007")).toBe("a&amp;b&lt;c&gt;d&quot;e&apos;f");
   });
 
-  it("carries the required item shape: in_stock, handling 30, pre-tax price, no GTIN", () => {
+  it("carries the required item shape: in_stock, handling 30–40 in-house / 20 third-party (Phase 7), pre-tax price, no GTIN", () => {
     expect(xml).toContain("<g:availability>in_stock</g:availability>");
     expect(xml).toContain("<g:condition>new</g:condition>");
     expect(xml).toContain("<g:min_handling_time>30</g:min_handling_time>");
-    expect(xml).toContain("<g:max_handling_time>30</g:max_handling_time>");
+    expect(xml).toContain("<g:max_handling_time>40</g:max_handling_time>");
+    expect(xml).toContain("<g:min_handling_time>20</g:min_handling_time>");
+    expect(xml).toContain("<g:max_handling_time>20</g:max_handling_time>");
     expect(xml).toContain("<g:price>1200.00 USD</g:price>");
     expect(xml).toContain("<g:identifier_exists>no</g:identifier_exists>");
     expect(xml).toContain("<g:brand>CC Patio</g:brand>");
     expect(xml).toContain("<g:item_group_id>30001</g:item_group_id>");
   });
 
-  it("derives handling time from the lead-time constant (ADR-6.4)", () => {
-    expect(merchantHandlingDays({})).toEqual({ min: 30, max: 30 });
-    expect(merchantHandlingDays({ ECOM_DEFAULT_LEAD_TIME_DAYS: "14" })).toEqual({ min: 10, max: 10 });
-    expect(merchantHandlingDays({ ECOM_DEFAULT_LEAD_TIME_DAYS: "999" })).toEqual({ min: 30, max: 30 });
+  it("derives handling time from the Phase 7 origin defaults (in-house 30–40, third-party 20; env no longer shortens it)", () => {
+    expect(merchantHandlingDays({})).toEqual({ min: 30, max: 40 });
+    expect(merchantHandlingDays({ ECOM_DEFAULT_LEAD_TIME_DAYS: "14" })).toEqual({ min: 30, max: 40 });
+    expect(merchantHandlingDays({ ECOM_DEFAULT_LEAD_TIME_DAYS: "999" })).toEqual({ min: 30, max: 40 });
+    expect(merchantHandlingDays({}, null, "third_party")).toEqual({ min: 20, max: 20 });
   });
 
   it("contains no wholesale / UUID / email / inventory / internal-brand text", () => {
@@ -1218,9 +1223,16 @@ describe("Phase 6 · static guardrails", () => {
     expect(apps).not.toMatch(/fetch\(/);
   });
 
-  it("zero-touch: plugin zip, anvil config, partner-facing routes, proxy, env, package files and the order/ledger vault are unchanged", () => {
+  it("zero-touch: the plugin zip was unchanged across Phase 6's own commit range (a1d6c96..3b031c0)", () => {
+    const out = execFileSync("git", ["diff", "--name-only", BASE_COMMIT, "3b031c0", "--", "src/server/shipping/woo-shipping-plugin-zip.ts"], {
+      cwd: ROOT,
+      encoding: "utf8",
+    });
+    expect(out.trim()).toBe("");
+  });
+
+  it("zero-touch: anvil config, partner-facing routes, proxy, env, package files and the order/ledger vault are unchanged", () => {
     const protectedPaths = [
-      "src/server/shipping/woo-shipping-plugin-zip.ts",
       "src/lib/brand/anvil-config.ts",
       "src/app/api/auth/staff/members/route.ts",
       "src/app/(phone)/m/m-theme.css",
@@ -1260,8 +1272,13 @@ describe("Phase 6 · static guardrails", () => {
     }
   });
 
-  it("the plugin zip is untouched: no JSON-LD hook or llms handler was added in this phase", () => {
-    const src = read("src/server/shipping/woo-shipping-plugin-zip.ts");
+  it("the plugin zip at the Phase 6 seal (3b031c0) had no JSON-LD hook or llms handler (both arrive in Phase 7 v1.8.23)", () => {
+    const src = execFileSync("git", ["show", "3b031c0:src/server/shipping/woo-shipping-plugin-zip.ts"], {
+      cwd: ROOT,
+      encoding: "utf8",
+      maxBuffer: 64 * 1024 * 1024,
+    });
+    expect(src.length).toBeGreaterThan(1000);
     expect(src).not.toMatch(/ccpatio_hub_jsonld_live|ccpatio_hub_llms_proxy/);
   });
 

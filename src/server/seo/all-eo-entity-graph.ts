@@ -14,6 +14,7 @@
  */
 import { SOLANA_BEACH_SHOWROOM_ADDRESS } from "@/server/ecommerce/shipping-pickup-policy";
 import { CONCIERGE_PHONE_DISPLAY } from "@/server/shipping/zone-router";
+import { DEFAULT_LEAD_TIMES } from "@/server/ecommerce/lead-time-rules-pure";
 
 export const STOREFRONT_ORIGIN = "https://www.ccpatio.com";
 export const STOREFRONT_BRAND_NAME = "CC Patio";
@@ -65,6 +66,41 @@ export interface PublicCatalogItem {
   crated: PublicDims | null;
   faqs: Array<{ question: string; answer: string }>;
   video: PublicVideo | null;
+  /** Phase 7: resolved Build & Ship window (Lead-Time Studio rule or origin default). */
+  leadTime?: PublicLeadTime;
+}
+
+/** Public build / ship window in business days plus the customer wording. */
+export interface PublicLeadTime {
+  minBusinessDays: number;
+  maxBusinessDays: number;
+  customerLabel: string;
+  originKind: "in_house" | "third_party";
+}
+
+/** Fallback when an item carries no resolved lead time (in-house 30–40, third-party 20). */
+function leadTimeOf(item: PublicCatalogItem): PublicLeadTime {
+  if (item.leadTime) return item.leadTime;
+  const kind = item.isThirdParty ? "third_party" : "in_house";
+  return { ...DEFAULT_LEAD_TIMES[kind], originKind: kind };
+}
+
+/** schema.org `OfferShippingDetails` → `ShippingDeliveryTime` → `handlingTime` (business days). */
+export function shippingDetailsFor(item: PublicCatalogItem): Json {
+  const lead = leadTimeOf(item);
+  return {
+    "@type": "OfferShippingDetails",
+    shippingDestination: { "@type": "DefinedRegion", addressCountry: "US" },
+    deliveryTime: {
+      "@type": "ShippingDeliveryTime",
+      handlingTime: {
+        "@type": "QuantitativeValue",
+        minValue: lead.minBusinessDays,
+        maxValue: lead.maxBusinessDays,
+        unitCode: "DAY",
+      },
+    },
+  };
 }
 
 export interface PublicVideo {
@@ -103,8 +139,9 @@ function offerFor(item: PublicCatalogItem): Json {
     // Pre-tax price, equal to the visible storefront price.
     price: item.priceUsd.toFixed(2),
     itemCondition: "https://schema.org/NewCondition",
-    // Made to order: treated as available (handling time lives in the Merchant feed).
+    // Made to order: treated as available; the build / ship window is the handling time below.
     availability: "https://schema.org/InStock",
+    shippingDetails: shippingDetailsFor(item),
   };
 }
 
@@ -195,6 +232,16 @@ export function buildEntityGraph(variants: readonly PublicCatalogItem[]): Json {
     };
     if (lead.collection) group.category = lead.collection;
     graph.push(group);
+    // Stage 4 QC: every published product carries a BreadcrumbList (Home → product page). Google
+    // allows several breadcrumb trails, so a theme / SEO-plugin trail next to this one is valid.
+    graph.push({
+      "@type": "BreadcrumbList",
+      "@id": `${lead.link}#breadcrumb`,
+      itemListElement: [
+        { "@type": "ListItem", position: 1, name: STOREFRONT_BRAND_NAME, item: `${STOREFRONT_ORIGIN}/` },
+        { "@type": "ListItem", position: 2, name: lead.title, item: lead.link },
+      ],
+    });
 
     const faqs = lead.faqs.filter((f) => f.question.trim() && f.answer.trim());
     if (faqs.length > 0) {

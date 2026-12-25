@@ -2,6 +2,7 @@
  * Finish Intake & Media Certification — DDL ensure, list, crop apply, promote, SKU preview.
  * Never overwrites Mia-edited display_name on already-customized ecommerce_finish_assets rows.
  */
+import { actorDisplayName } from "@/lib/privacy/actor-display-name";
 import { createHash, randomUUID } from "node:crypto";
 import { eq, sql, desc, asc } from "drizzle-orm";
 import sharp from "sharp";
@@ -154,7 +155,8 @@ export function toFinishIntakeView(row: FinishIntakeRow): FinishIntakeView {
     textureSha256: row.texture_sha256,
     rawSourceFile: row.raw_source_file,
     certifiedAt: row.certified_at ? row.certified_at.toISOString() : null,
-    certifiedBy: row.certified_by,
+    // Phase 8 (O-6): who certified, as a display name — never an email in page props.
+    certifiedBy: actorDisplayName(row.certified_by),
   };
 }
 
