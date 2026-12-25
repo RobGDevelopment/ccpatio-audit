@@ -1,8 +1,11 @@
 /**
- * Phase 7 HD Hub walkthrough video (desktop Master Catalog + phone /m, both themes).
+ * HD Hub walkthrough video (desktop Master Catalog + phone /m, both themes).
+ *   --phase=7  Phase 7 tour (lead-time studio, drawer, Sync & Health plugin version).
+ *   --phase=8  Phase 8 tour (System Pulse, Cascading Explorer, Studio View card, ✨ Walk Me Through,
+ *              visual Lead-Time Studio, drawer, Sync & Health live-actions zone), then /m.
  *
  * Usage (PowerShell 5.1, passive :3105 running with QA_EGRESS_BLOCK=1 and every *_MODE=log):
- *   npx dotenv -e .env.local -- npx tsx scripts/qa/record-hub-walkthrough-video.ts --phase=7
+ *   npx dotenv -e .env.local -- npx tsx scripts/qa/record-hub-walkthrough-video.ts --phase=8
  *
  * Output:
  *   output/video/ANVIL_HUB_PHASE_<n>_WALKTHROUGH.webm   (1440×900 recording)
@@ -164,7 +167,7 @@ async function newContext(
 
 async function run(): Promise<void> {
   const args = argMap();
-  const phase = args.phase || "7";
+  const phase = args.phase || "8";
   const baseUrl = process.env.QA_BASE_URL ?? "http://127.0.0.1:3105";
   if (!/^http:\/\/(127\.0\.0\.1|localhost):3105$/.test(baseUrl)) throw new Error("Walkthrough runs only against local :3105");
 
@@ -227,74 +230,195 @@ async function run(): Promise<void> {
 
   try {
     /* ---------------------------------------------------------------- desktop catalog */
-    await step("desktop-catalog-overview", async () => {
-      const resp = await page.goto(`${baseUrl}/embed/admin/master-catalog`, { waitUntil: "load", timeout: 60_000 });
-      await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => undefined);
-      await page.waitForSelector('[data-testid="portal-search-input"]', { timeout: 30_000 }).catch(() => undefined);
-      await pause(2500);
-      return (resp?.status() ?? 0) === 200;
-    });
+    if (phase === "7") {
+      await step("desktop-catalog-overview", async () => {
+        const resp = await page.goto(`${baseUrl}/embed/admin/master-catalog`, { waitUntil: "load", timeout: 60_000 });
+        await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => undefined);
+        await page.waitForSelector('[data-testid="portal-search-input"]', { timeout: 30_000 }).catch(() => undefined);
+        await pause(2500);
+        return (resp?.status() ?? 0) === 200;
+      });
 
-    await step("desktop-filter-pills-and-readiness", async () => {
-      await page.mouse.wheel(0, 380);
-      await pause(1800);
-      await page.mouse.wheel(0, 420);
-      await pause(1800);
-      await page.mouse.wheel(0, -800);
-      await pause(900);
-      return true;
-    });
+      await step("desktop-filter-pills-and-readiness", async () => {
+        await page.mouse.wheel(0, 380);
+        await pause(1800);
+        await page.mouse.wheel(0, 420);
+        await pause(1800);
+        await page.mouse.wheel(0, -800);
+        await pause(900);
+        return true;
+      });
 
-    await step("desktop-lead-time-studio", async () => {
-      const btn = page.locator('[data-testid="portal-lead-time-studio-btn"]');
-      await btn.scrollIntoViewIfNeeded();
-      await btn.click();
-      await page.waitForSelector('[data-testid="lead-time-studio-modal"]', { timeout: 10_000 });
-      await page.waitForSelector('[data-testid="lead-time-default-in_house"]', { timeout: 15_000 }).catch(() => undefined);
-      await pause(2800);
-      return page.locator('[data-testid="lead-time-studio-modal"]').isVisible();
-    });
-    await closeDialog();
+      await step("desktop-lead-time-studio", async () => {
+        const btn = page.locator('[data-testid="portal-lead-time-studio-btn"]');
+        await btn.scrollIntoViewIfNeeded();
+        await btn.click();
+        await page.waitForSelector('[data-testid="lead-time-studio-modal"]', { timeout: 10_000 });
+        await page.waitForSelector('[data-testid="lead-time-default-in_house"]', { timeout: 15_000 }).catch(() => undefined);
+        await pause(2800);
+        return page.locator('[data-testid="lead-time-studio-modal"]').isVisible();
+      });
+      await closeDialog();
 
-    await step("desktop-product-drawer-lead-time", async () => {
-      const search = page.locator('[data-testid="portal-search-input"]');
-      await search.click();
-      await search.fill(FOCUS_SKU);
-      await pause(1800);
-      // Expand the matching family card, then its child row's Edit button opens the drawer.
-      await page.locator('[data-testid*="-toggle-"]').first().click({ timeout: 8_000 });
-      await pause(900);
-      await page.locator(`[data-testid$="-edit-${FOCUS_SKU}"]`).first().click({ timeout: 8_000 });
-      await page.waitForSelector('[data-testid="lead-time-drawer-control"]', { timeout: 20_000 });
-      // The drawer scrolls to its focus section after it loads; scroll to the lead-time line after that.
-      await pause(1800);
-      await page.evaluate(() =>
-        document.querySelector('[data-testid="lead-time-drawer-control"]')?.scrollIntoView({ block: "center" }),
-      );
-      await pause(2200);
-      return page.locator('[data-testid="lead-time-drawer-control"]').isVisible();
-    });
-    await closeDialog();
-    await page.keyboard.press("Escape").catch(() => undefined);
-    await pause(600);
+      await step("desktop-product-drawer-lead-time", async () => {
+        const search = page.locator('[data-testid="portal-search-input"]');
+        await search.click();
+        await search.fill(FOCUS_SKU);
+        await pause(1800);
+        // Expand the matching family card, then its child row's Edit button opens the drawer.
+        await page.locator('[data-testid*="-toggle-"]').first().click({ timeout: 8_000 });
+        await pause(900);
+        await page.locator(`[data-testid$="-edit-${FOCUS_SKU}"]`).first().click({ timeout: 8_000 });
+        await page.waitForSelector('[data-testid="lead-time-drawer-control"]', { timeout: 20_000 });
+        // The drawer scrolls to its focus section after it loads; scroll to the lead-time line after that.
+        await pause(1800);
+        await page.evaluate(() =>
+          document.querySelector('[data-testid="lead-time-drawer-control"]')?.scrollIntoView({ block: "center" }),
+        );
+        await pause(2200);
+        return page.locator('[data-testid="lead-time-drawer-control"]').isVisible();
+      });
+      await closeDialog();
+      await page.keyboard.press("Escape").catch(() => undefined);
+      await pause(600);
 
-    await step("desktop-sync-and-health-plugin-version", async () => {
-      await page.locator('[data-testid="workspace-view-sync"]').click({ timeout: 10_000 });
-      await pause(1500);
-      const note = page.locator('[data-testid="certified-gate-note"]');
-      await note.scrollIntoViewIfNeeded({ timeout: 15_000 });
-      await pause(2500);
-      return /ccpatio-hub-shipping\.zip v1\.8\.23/.test((await note.textContent()) ?? "");
-    });
+      await step("desktop-sync-and-health-plugin-version", async () => {
+        await page.locator('[data-testid="workspace-view-sync"]').click({ timeout: 10_000 });
+        await pause(1500);
+        const note = page.locator('[data-testid="certified-gate-note"]');
+        await note.scrollIntoViewIfNeeded({ timeout: 15_000 });
+        await pause(2500);
+        return /ccpatio-hub-shipping\.zip v1\.8\.23/.test((await note.textContent()) ?? "");
+      });
 
-    await step("desktop-woo-harvest-diff-modal", async () => {
-      const open = page.locator('[data-testid="open-woo-harvest-diff-modal"]');
-      await open.scrollIntoViewIfNeeded();
-      await open.click({ timeout: 10_000 });
-      await pause(2500);
-      return true;
-    });
-    await closeDialog();
+      await step("desktop-woo-harvest-diff-modal", async () => {
+        const open = page.locator('[data-testid="open-woo-harvest-diff-modal"]');
+        await open.scrollIntoViewIfNeeded();
+        await open.click({ timeout: 10_000 });
+        await pause(2500);
+        return true;
+      });
+      await closeDialog();
+
+    } else {
+      const openCatalog = async (): Promise<boolean> => {
+        const resp = await page.goto(`${baseUrl}/embed/admin/master-catalog`, { waitUntil: "load", timeout: 60_000 });
+        await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => undefined);
+        await page.waitForSelector('[data-testid="portal-search-input"]', { timeout: 30_000 }).catch(() => undefined);
+        return (resp?.status() ?? 0) === 200;
+      };
+      const clickIfThere = async (selector: string, wait = 900): Promise<boolean> => {
+        const el = page.locator(selector).first();
+        if ((await el.count()) === 0) return false;
+        await el.scrollIntoViewIfNeeded().catch(() => undefined);
+        await el.click({ timeout: 8_000 });
+        await pause(wait);
+        return true;
+      };
+
+      await step("desktop-system-pulse", async () => {
+        const ok = await openCatalog();
+        await page.waitForSelector('[data-testid="hub-system-pulse"]', { timeout: 20_000 });
+        await pause(2200);
+        await clickIfThere('[data-testid="hub-system-status-chip"]', 1800);
+        const panel = await page.locator('[data-testid="hub-system-status-panel"]').isVisible();
+        await clickIfThere('[data-testid="hub-system-status-chip"]', 600);
+        return ok && panel;
+      });
+
+      await step("desktop-cascading-explorer", async () => {
+        await page.waitForSelector('[data-testid^="explorer-collection-"]:not([data-testid="explorer-collection-all"])', { timeout: 20_000 });
+        const pick = (await page.locator('[data-testid="explorer-collection-ocean"]').count()) > 0
+          ? '[data-testid="explorer-collection-ocean"]'
+          : '[data-testid^="explorer-collection-"]:not([data-testid="explorer-collection-all"])';
+        await clickIfThere(pick, 1500);
+        await clickIfThere('[data-testid^="explorer-category-"]:not([data-testid="explorer-category-all"])', 1500);
+        await clickIfThere('[data-testid="explorer-lens-live"], [data-testid="explorer-lens-ready_to_certify"]', 1500);
+        const pressed = (await page.locator(pick).first().getAttribute("aria-pressed")) === "true";
+        await clickIfThere('[data-testid="explorer-lens-all"]', 500);
+        await clickIfThere('[data-testid="explorer-category-all"]', 500);
+        await clickIfThere('[data-testid="explorer-collection-all"]', 700);
+        return pressed;
+      });
+
+      await step("desktop-studio-card-expanded", async () => {
+        await clickIfThere('[data-testid="explorer-view-studio"]', 600);
+        const search = page.locator('[data-testid="portal-search-input"]');
+        await search.click();
+        await search.fill(FOCUS_SKU);
+        await pause(1600);
+        await page.locator('[data-testid^="website-family-toggle-"]').first().click({ timeout: 8_000 });
+        await pause(800);
+        const open = page.locator('[data-studio-open="true"]').first();
+        await open.scrollIntoViewIfNeeded({ timeout: 8_000 });
+        await pause(2200);
+        return (await open.count()) > 0;
+      });
+
+      await step("desktop-walk-me-through-tour", async () => {
+        await page.evaluate(() => {
+          const root = document.querySelector('[data-testid="ecommerce-certification-portal"]');
+          if (root) root.scrollTop = 0;
+        });
+        await pause(400);
+        await clickIfThere('[data-testid="hub-tour-launch-btn"]', 1600);
+        for (let i = 0; i < 6; i += 1) {
+          await page.keyboard.press("ArrowRight");
+          await pause(950);
+        }
+        const last = await page.locator('[data-testid="hub-tour-step-7"]').isVisible();
+        return last;
+      });
+      await page.keyboard.press("Escape").catch(() => undefined);
+      await pause(500);
+
+      await step("desktop-lead-time-studio-picker", async () => {
+        await clickIfThere('[data-testid="portal-lead-time-studio-btn"]', 600);
+        await page.waitForSelector('[data-testid="lead-time-default-in_house"]', { timeout: 15_000 }).catch(() => undefined);
+        await pause(1200);
+        await clickIfThere('[data-testid="lead-time-scope-vendor"]', 1000);
+        await clickIfThere('[data-testid^="lead-time-option-"]', 900);
+        await clickIfThere('[data-testid="lead-time-preset-twenty-business-days"]', 1000);
+        await clickIfThere('[data-testid="lead-time-scope-family_sku"]', 900);
+        const search = page.locator('[data-testid="lead-time-picker-search"]');
+        if ((await search.count()) > 0) {
+          await search.fill("Ocean");
+          await pause(900);
+        }
+        await clickIfThere('[data-testid^="lead-time-option-"]', 700);
+        await clickIfThere('[data-testid="lead-time-preset-six-eight-weeks"]', 600);
+        await page.locator('[data-testid="lead-time-badge-preview"]').scrollIntoViewIfNeeded().catch(() => undefined);
+        await pause(1800);
+        return page.locator('[data-testid="lead-time-badge-preview"]').isVisible();
+      });
+      await closeDialog();
+
+      await step("desktop-product-drawer-lead-time", async () => {
+        await page.locator(`[data-testid$="-edit-${FOCUS_SKU}"]`).first().click({ timeout: 8_000 });
+        await page.waitForSelector('[data-testid="lead-time-drawer-control"]', { timeout: 20_000 });
+        await pause(1600);
+        await page.evaluate(() =>
+          document.querySelector('[data-testid="lead-time-drawer-control"]')?.scrollIntoView({ block: "center" }),
+        );
+        await pause(2000);
+        return page.locator('[data-testid="lead-time-drawer-control"]').isVisible();
+      });
+      await closeDialog();
+      await page.keyboard.press("Escape").catch(() => undefined);
+      await pause(500);
+
+      await step("desktop-sync-health-live-actions-zone", async () => {
+        await page.locator('[data-testid="workspace-view-sync"]').click({ timeout: 10_000 });
+        await page.waitForSelector('[data-testid="sync-safe-actions"]', { timeout: 15_000 });
+        await page.locator('[data-testid="sync-safe-actions"]').scrollIntoViewIfNeeded();
+        await pause(1800);
+        // Opening the zone only shows the buttons (each still asks for confirmation); nothing is clicked.
+        await clickIfThere('[data-testid="sync-live-actions-zone-toggle"]', 2200);
+        const zoneOpen = await page.locator('[data-testid="sync-live-actions-zone"][data-open="true"]').isVisible();
+        const safe = (await page.locator('[data-testid="sync-safe-download-plugin"]').textContent()) ?? "";
+        return zoneOpen && /v1\.8\.23/.test(safe);
+      });
+    }
 
     /* ---------------------------------------------------------------- phone /m (both themes) */
     // /m pages answer `frame-ancestors 'none'` (correctly), so they cannot be iframed. A second,
@@ -370,11 +494,13 @@ async function run(): Promise<void> {
       ["/m/delivery", "Orders", "phone-orders"],
     ];
     const feeds = '[data-m-app-tile="feeds"]';
-    for (const [route, caption, id] of tour) {
+    // Phase 8 keeps the phone segment short (desktop is the focus): Products, Review, Orders + Apps.
+    const darkTour = phase === "7" ? tour : tour.filter(([, , id]) => id !== "phone-capture" && id !== "phone-docs");
+    for (const [route, caption, id] of darkTour) {
       await step(`${id}-dark`, () => showPhone("dark", route, caption), () => phone);
     }
     await step("phone-apps-feeds-card-dark", () => showPhone("dark", "/m/apps", "Apps · Storefront Quality & Feeds", feeds), () => phone);
-    for (const [route, caption, id] of [tour[0]!, tour[3]!]) {
+    for (const [route, caption, id] of phase === "7" ? [tour[0]!, tour[3]!] : [tour[0]!]) {
       await step(`${id}-daylight`, () => showPhone("daylight", route, caption), () => phone);
     }
     await step("phone-apps-feeds-card-daylight", () => showPhone("daylight", "/m/apps", "Apps · Storefront Quality & Feeds", feeds), () => phone);

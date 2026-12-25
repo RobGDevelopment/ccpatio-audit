@@ -74,7 +74,19 @@ interface PhaseScreenSpec {
    */
   desktop?: boolean;
   /** Phase 7 desktop step before capture (opens a read-only dialog or workspace; never saves). */
-  desktopAction?: "lead-time-studio" | "product-drawer" | "sync-health";
+  desktopAction?:
+    | "lead-time-studio"
+    | "product-drawer"
+    | "sync-health"
+    // Phase 8 (all read-only: they open, expand or filter; nothing is saved or pushed)
+    | "system-pulse"
+    | "cascading-explorer"
+    | "studio-card-expanded"
+    | "interactive-tour"
+    | "lead-time-picker"
+    | "sync-live-zone";
+  /** Phase 8 `cascading-explorer`: the collection card to pick (data-testid suffix, e.g. "ocean"). */
+  explorerCollection?: string;
   /** SKU for `desktopAction: "product-drawer"`. */
   drawerSku?: string;
 }
@@ -84,7 +96,7 @@ interface QcDefectRepairItem {
   howRepaired: string;
 }
 interface PhaseQcManifest {
-  phaseNumber: 2 | "2b" | "2c" | 3 | 4 | 5 | 6 | 7;
+  phaseNumber: 2 | "2b" | "2c" | 3 | 4 | 5 | 6 | 7 | 8;
   phaseTitlePlainEnglish: string;
   executiveSummary: string;
   whatWasBuilt: string[];
@@ -611,7 +623,70 @@ async function runDesktopStep(page: Page, spec: PhaseScreenSpec): Promise<boolea
     await page.waitForTimeout(800);
     return (await note.count()) > 0;
   }
+  if (spec.desktopAction === "system-pulse") {
+    await page.waitForSelector('[data-testid="hub-system-pulse"]', { timeout: 20_000 });
+    await page.click('[data-testid="hub-system-status-chip"]', { timeout: 10_000 });
+    await page.waitForSelector('[data-testid="hub-system-status-panel"]', { timeout: 10_000 });
+    await page.waitForTimeout(500);
+    return page.locator('[data-testid="hub-readiness-meter"]').isVisible();
+  }
+  if (spec.desktopAction === "cascading-explorer") {
+    await page.waitForSelector('[data-testid="cascading-catalog-explorer"]', { timeout: 20_000 });
+    await page.waitForSelector('[data-testid^="explorer-collection-"]:not([data-testid="explorer-collection-all"])', { timeout: 20_000 });
+    const pick = spec.explorerCollection
+      ? page.locator(`[data-testid="explorer-collection-${spec.explorerCollection}"]`)
+      : page.locator('[data-testid^="explorer-collection-"]').nth(1);
+    await pick.click({ timeout: 10_000 });
+    await page.waitForTimeout(500);
+    const category = page.locator('[data-testid^="explorer-category-"]:not([data-testid="explorer-category-all"])').first();
+    if ((await category.count()) > 0) await category.click({ timeout: 8_000 });
+    await page.waitForTimeout(700);
+    return (await pick.getAttribute("aria-pressed")) === "true";
+  }
+  if (spec.desktopAction === "studio-card-expanded" && spec.drawerSku) {
+    await page.fill('[data-testid="portal-search-input"]', spec.drawerSku);
+    await page.waitForTimeout(1200);
+    await page.locator('[data-testid^="website-family-toggle-"]').first().click({ timeout: 8_000 });
+    await page.waitForTimeout(900);
+    const open = page.locator('[data-studio-open="true"]').first();
+    await open.scrollIntoViewIfNeeded({ timeout: 8_000 });
+    await page.waitForTimeout(400);
+    return (await open.count()) > 0;
+  }
+  if (spec.desktopAction === "interactive-tour") {
+    await page.click('[data-testid="hub-tour-launch-btn"]', { timeout: 10_000 });
+    await page.waitForSelector('[data-testid="hub-interactive-tour"]', { timeout: 10_000 });
+    await page.click('[data-testid="hub-tour-next"]', { timeout: 5_000 });
+    await page.keyboard.press("ArrowRight");
+    await page.waitForTimeout(500);
+    return page.locator('[data-testid="hub-tour-step-3"]').isVisible();
+  }
+  if (spec.desktopAction === "lead-time-picker") {
+    await page.click('[data-testid="portal-lead-time-studio-btn"]', { timeout: 10_000 });
+    await page.waitForSelector('[data-testid="lead-time-default-in_house"]', { timeout: 15_000 });
+    await page.click('[data-testid="lead-time-scope-vendor"]', { timeout: 8_000 });
+    await page.waitForTimeout(400);
+    const option = page.locator('[data-testid^="lead-time-option-"]').first();
+    if ((await option.count()) > 0) await option.click({ timeout: 5_000 });
+    await page.click('[data-testid="lead-time-preset-twenty-business-days"]', { timeout: 5_000 }).catch(() => undefined);
+    await page.waitForTimeout(500);
+    return page.locator('[data-testid="lead-time-badge-preview"]').isVisible();
+  }
+  if (spec.desktopAction === "sync-live-zone") {
+    await page.click('[data-testid="workspace-view-sync"]', { timeout: 10_000 });
+    await page.waitForSelector('[data-testid="sync-safe-actions"]', { timeout: 15_000 });
+    // Opening the zone only reveals the buttons; each one still asks for confirmation.
+    await page.click('[data-testid="sync-live-actions-zone-toggle"]', { timeout: 8_000 });
+    await page.waitForSelector('[data-testid="push-catalog-staging"]', { timeout: 8_000 });
+    await page.waitForTimeout(600);
+    return page.locator('[data-testid="sync-live-actions-zone"][data-open="true"]').isVisible();
+  }
   return true;
+}
+
+/** Phase 8 (O-6): email addresses in the raw server-rendered HTML (incl. the RSC flight data). */
+function serverHtmlEmailCount(html: string): number {
+  return (html.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g) ?? []).length;
 }
 
 /** Plain-English brand problems on one screen (empty = clean). Text is never printed. */
@@ -669,6 +744,7 @@ async function run(): Promise<void> {
   ];
 
   const external = { blocked: 0 };
+  const serverHtmlEmails: Array<{ id: string; emails: number; status: number }> = [];
   const browser = await chromium.launch({ headless: true });
   const audits: ScreenAudit[] = [];
   const probes: PartnerProbe[] = [];
@@ -800,6 +876,17 @@ async function run(): Promise<void> {
         const text = await page.evaluate(() => document.body?.innerText ?? "");
         const overflowPx = await page.evaluate(() => Math.max(0, document.documentElement.scrollWidth - window.innerWidth));
         const domProblems = await domChecksFor(page, s);
+        // Phase 8: also read the page exactly as the server sent it (before any script runs).
+        const raw = await ctx.request.get(`${baseUrl}${s.urlPath}`, { maxRedirects: 0 }).catch(() => null);
+        const rawStatus = raw?.status() ?? 0;
+        const rawEmails = raw ? serverHtmlEmailCount(await raw.text()) : 0;
+        serverHtmlEmails.push({ id: s.id, emails: rawEmails, status: rawStatus });
+        // A redirect or error page carries no catalog data, so a 0 count there proves nothing.
+        if (rawStatus !== 200) domProblems.push(`page source could not be read for the email check (HTTP ${rawStatus})`);
+        if (rawEmails > 0) domProblems.push(`page source shows ${rawEmails} email address(es) in the server-rendered HTML`);
+        // O-6 also covers what is on screen after the page has loaded its data in the browser.
+        const visibleEmails = serverHtmlEmailCount(text);
+        if (visibleEmails > 0) domProblems.push(`screen shows ${visibleEmails} email address(es)`);
         audits.push({
           id: s.id,
           label: s.labelPlainEnglish,
@@ -894,7 +981,10 @@ async function run(): Promise<void> {
         (feedAudit
           ? `; feeds items=${feedAudit.merchantItems} brands=${JSON.stringify(feedAudit.brands)} handling=${JSON.stringify(feedAudit.handling)} holding leaks=${feedAudit.holdingLeaks} holding jsonld=${feedAudit.holdingJsonLdProbe?.status ?? "n/a"} feed ok=${feedAudit.ok}${feedAudit.problems.length ? ` (${feedAudit.problems.join("; ")})` : ""}`
           : "") +
-        `; video stills=${keyframes.length}`,
+        `; video stills=${keyframes.length}` +
+        (serverHtmlEmails.length > 0
+          ? `; desktop server-HTML emails=${serverHtmlEmails.reduce((n, x) => n + x.emails, 0)} over ${serverHtmlEmails.length} pages`
+          : ""),
     );
     if (failures.length > 0 || egressBlocked > 0 || !preloadActive || external.blocked > 0 || !partnerOk || !gatesOk || !vault.clean || (feedAudit && !feedAudit.ok)) {
       process.exitCode = 2;
@@ -943,10 +1033,11 @@ function buildReportHtml(r: {
   const shotGroups = [...byScreen.entries()]
     .map(([, list]) => {
       const first = list[0]!;
-      return `<section class="screen">
+      const desktop = first.viewport === DESKTOP_VIEWPORT.name;
+      return `<section class="screen${desktop ? " desk" : ""}">
         <h3>${esc(first.label)}</h3>
         <p class="caption">${esc(first.caption)}</p>
-        <div class="grid g${Math.min(list.length, 4)}">${list
+        <div class="${desktop ? "deskshots" : `grid g${Math.min(list.length, 4)}`}">${list
           .map(
             (a) => `<figure class="shot"><img src="data:image/png;base64,${a.png}" alt="${esc(a.label)}" />
               <figcaption>${esc(a.viewport)} · ${a.viewport === DESKTOP_VIEWPORT.name ? "Desktop portal" : THEME_LABEL[a.theme]} · HTTP ${a.status}${a.id === "partner-403" ? ` · ${a.brandProblems.length === 0 ? "says CC Patio only" : "needs a look"}` : ` · ${a.overflowPx === 0 && a.smallInputs === 0 && a.smallTaps === 0 && a.jargon.length === 0 && a.stepOk && a.brandProblems.length === 0 ? "all checks pass" : "needs a look"}`}</figcaption></figure>`,
@@ -973,6 +1064,13 @@ function buildReportHtml(r: {
   .g3, .g4 { grid-template-columns: 1fr 1fr 1fr 1fr; }
   .shot { margin: 0; border: 1px solid #cbd5e1; border-radius: 6px; padding: 4px; break-inside: avoid; background: #fff; }
   .shot img { width: 100%; display: block; border-radius: 3px; } figcaption { font-size: 7.5pt; color: #2c3137; margin-top: 3px; }
+  /* Phase 8: a 1440-wide desktop capture gets the full page width, in plain block layout (a grid
+     row taller than the space left on a page was clipped to a blank box in Chromium's PDF). */
+  .desk { break-before: page; break-inside: avoid; }
+  .screens > .desk:first-of-type { break-before: auto; }
+  .deskshots { display: block; }
+  .deskshots .shot { display: block; width: 100%; }
+  .deskshots .shot img { width: 100%; height: auto; max-height: 8.6in; object-fit: contain; }
 </style></head><body>
   <h1>${esc(ANVIL_ATTRIBUTION)} — Phase ${esc(String(m.phaseNumber).toUpperCase())} Quality Check</h1>
   <p class="sub"><strong>${esc(m.phaseTitlePlainEnglish)}</strong> · Prepared for showroom, shop and leadership sign-off</p>

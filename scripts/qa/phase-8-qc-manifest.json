@@ -1,0 +1,221 @@
+{
+  "phaseNumber": 8,
+  "phaseTitlePlainEnglish": "A calmer, living desktop catalog: System Pulse, a step-by-step catalog explorer, photo-first cards, a visual lead-time studio, a guided tour and no staff emails in the page",
+  "executiveSummary": "Phase 8 makes the desktop catalog feel alive and calm. A System Pulse bar at the top shows a gently breathing live dot, which store the Hub is pointed at, and one live readiness line (how many products are live, Mia certified and ready for Google Shopping and AI search). The wall of environment and ledger pills now sits behind one System Status button. Staff find products in three clicks: pick a collection or partner brand, then a furniture type that exists in it, then a readiness lens (All, Live on Website, Ready to Certify, Needs Attention; empty warning lenses hide themselves). Studio View shows each product family as a photo-first card with net sizes, the starting price, a four-dot readiness meter and its build and ship time; the busy check buttons appear only when a card is opened. The lead-time studio now uses four picture cards (factory default, partner brand, product family, single product), a searchable picker filled from the catalog, quick presets and a live preview of the line shoppers read under the price. Sync and Health puts safe tools (plugin download, pull preview, connection test, downloads) first; the live pushes and the QuickBooks chart-of-accounts seed sit in a separate, collapsed Live Production Actions card and each asks for confirmation. A Walk Me Through tour explains seven tools in plain words with live numbers and a Take Me There button. Staff email addresses no longer appear in the page: people are shown by first name, and the page data sent to the browser carries names, not addresses. No database, order, payment or accounting change was made.",
+  "whatWasBuilt": [
+    "System Pulse bar: breathing live dot (still for reduced-motion users), active store target, live readiness meter and a System Status button that opens the full environment and ledger pills.",
+    "Cascading Catalog Explorer: collection and partner-brand cards with counts and completion, furniture types present in that collection, readiness lenses that hide when empty, search and a Compact View / Studio View switch.",
+    "Photo-first Studio View family cards with net sizes, starting price, a Photo · Net Sizes · Copy & Price · Mia Certified meter, the Build & Ship pill and a calm checks-waiting count; details open on demand.",
+    "Visual Lead-Time Studio: four scope cards, a searchable brand / family / product picker, presets (6–8 weeks, 4–6 weeks, 20 business days) and a live shopper badge preview; saving, permissions and the website send are unchanged.",
+    "Sync & Health: safe tools first, and a collapsed Live Production Actions (Requires Confirmation) card for the two website pushes and the QuickBooks chart-of-accounts seed, each behind an explicit confirm.",
+    "Walk Me Through tour (seven steps, keyboard friendly) and the staff email scrub for page data, the top bar and the partner badge."
+  ],
+  "bugsCaughtAndRepaired": [
+    {
+      "titlePlainEnglish": "Staff email addresses were embedded in the catalog page",
+      "whatHappened": "The desktop catalog page carried about 33 staff email addresses in its built-in page data (who uploaded a swatch, who certified it), even though they were never shown on screen.",
+      "howRepaired": "The page data now carries a first name only, the top bar shows the signed-in name, and the partner badge shows the partner name without the address. Sign-in and permissions still read the signed session."
+    },
+    {
+      "titlePlainEnglish": "Desktop screenshots were hard to see in the QC report",
+      "whatHappened": "Desktop captures were squeezed into a four-column grid built for phone screens, so a 1440-wide screen printed at a quarter of the page width.",
+      "howRepaired": "Desktop captures now get their own full-width page in the report."
+    },
+    {
+      "titlePlainEnglish": "Test logs showed real-looking email addresses",
+      "whatHappened": "Some test fixtures and log lines printed realistic email addresses into the saved test log.",
+      "howRepaired": "A test setup step rewrites any address in test output to a reserved .invalid address before it is printed, without touching what the tests check."
+    }
+  ],
+  "safetySwitches": [
+    {
+      "label": "Search feeds mode",
+      "currentMode": "Practice run (log)",
+      "statusNote": "Feeds are served as no-store and noindex until ALL_EO_MODE is set to live."
+    },
+    {
+      "label": "Catalog publish modes",
+      "currentMode": "Log mode (QA)",
+      "statusNote": "The lead-time website send and every website push answer Practice (HTTP 423); zero outbound writes to WooCommerce or WordPress."
+    },
+    {
+      "label": "Email sign-in codes",
+      "currentMode": "Off",
+      "statusNote": "No sign-in code emails can be sent during QA."
+    },
+    {
+      "label": "Live Production Actions",
+      "currentMode": "Collapsed, confirm each",
+      "statusNote": "The live pushes and the QuickBooks seed are hidden until opened and each asks for confirmation; in Practice the pushes still answer locked."
+    }
+  ],
+  "stillProtected": [
+    "No database migration, schema, package or plugin change: WordPress plugin v1.8.23 is byte-for-byte the Phase 7 build.",
+    "Shared catalog pages used by PrimeView partners say CC Patio only; no internal brand name appears in the new header, explorer, studio or tour.",
+    "Lead-time saves are still limited to internal catalog approvers and Hub admins, and the website send stays locked in Practice.",
+    "Orders, payments, Clover, QuickBooks and ledger code are unchanged.",
+    "External partners remain blocked on every /m and /api/m route with HTTP 403 and no redirect.",
+    "Zero outbound writes to Google Merchant, WooCommerce, WordPress, HighLevel, Katana, Clover, QuickBooks, FedEx or live storage buckets."
+  ],
+  "screens": [
+    {
+      "id": "desktop-system-pulse",
+      "labelPlainEnglish": "Desktop catalog — System Pulse",
+      "captionPlainEnglish": "The top of the catalog: breathing live dot, store target, the live readiness line and the System Status button opened to show the environment and ledger pills.",
+      "urlPath": "/embed/admin/master-catalog",
+      "desktop": true,
+      "desktopAction": "system-pulse",
+      "expectText": [
+        "Live ·",
+        "Mia Certified",
+        "Ready for Search & AI",
+        "System Status"
+      ]
+    },
+    {
+      "id": "desktop-cascading-explorer",
+      "labelPlainEnglish": "Desktop catalog — Cascading Explorer",
+      "captionPlainEnglish": "A collection picked, then a furniture type: counts update and only types that exist in that collection are offered.",
+      "urlPath": "/embed/admin/master-catalog",
+      "desktop": true,
+      "desktopAction": "cascading-explorer",
+      "explorerCollection": "ocean",
+      "expectText": [
+        "All Collections",
+        "All Types",
+        "Studio View",
+        "Compact View"
+      ]
+    },
+    {
+      "id": "desktop-studio-card-expanded",
+      "labelPlainEnglish": "Desktop catalog — Studio View card opened",
+      "captionPlainEnglish": "The Ocean side table family opened in Studio View: photo, net sizes, starting price, the four-dot readiness meter and the Build & Ship pill, with the size rows and checks shown below.",
+      "urlPath": "/embed/admin/master-catalog",
+      "desktop": true,
+      "desktopAction": "studio-card-expanded",
+      "drawerSku": "FIN-OCN-SID-TAB-36X36",
+      "expectText": [
+        "Build & Ship",
+        "From $"
+      ]
+    },
+    {
+      "id": "desktop-interactive-tour",
+      "labelPlainEnglish": "Desktop catalog — Walk Me Through tour",
+      "captionPlainEnglish": "Step 3 of the seven-step tour: what the tool does, who uses it, a live status line and a Take Me There button.",
+      "urlPath": "/embed/admin/master-catalog",
+      "desktop": true,
+      "desktopAction": "interactive-tour",
+      "expectText": [
+        "Live now:",
+        "Take Me There",
+        "Storefront Preview"
+      ]
+    },
+    {
+      "id": "desktop-lead-time-studio",
+      "labelPlainEnglish": "Desktop catalog — Build & Ship Lead Times",
+      "captionPlainEnglish": "The visual lead-time studio: in-house 30–40 and partner 20 business-day defaults, the four scope cards and the shopper badge preview.",
+      "urlPath": "/embed/admin/master-catalog",
+      "desktop": true,
+      "desktopAction": "lead-time-studio",
+      "expectText": [
+        "Build & Ship Lead Times",
+        "30–40 business days",
+        "20 business days",
+        "Factory Default",
+        "Partner Brand",
+        "Product Family",
+        "Single Product"
+      ]
+    },
+    {
+      "id": "desktop-lead-time-picker",
+      "labelPlainEnglish": "Desktop catalog — lead-time picker and badge preview",
+      "captionPlainEnglish": "Partner Brand picked from the catalog (no typed codes), the 20 business days preset and the live shopper badge preview.",
+      "urlPath": "/embed/admin/master-catalog",
+      "desktop": true,
+      "desktopAction": "lead-time-picker",
+      "expectText": [
+        "Ships in 20 business days",
+        "shown under the price on the website",
+        "Partner Brand"
+      ]
+    },
+    {
+      "id": "desktop-drawer-lead-time",
+      "labelPlainEnglish": "Desktop catalog — product drawer lead time",
+      "captionPlainEnglish": "The product drawer for FIN-OCN-SID-TAB-36X36 still shows its build and ship time and where it comes from.",
+      "urlPath": "/embed/admin/master-catalog",
+      "desktop": true,
+      "desktopAction": "product-drawer",
+      "drawerSku": "FIN-OCN-SID-TAB-36X36",
+      "expectText": [
+        "Build & ship time"
+      ]
+    },
+    {
+      "id": "desktop-sync-live-zone",
+      "labelPlainEnglish": "Desktop catalog — Sync & Health safe tools and Live Production Actions",
+      "captionPlainEnglish": "Safe tools first (plugin v1.8.23 download, pull preview, connection test, downloads); the Live Production Actions card opened to show the confirm-first live buttons.",
+      "urlPath": "/embed/admin/master-catalog",
+      "desktop": true,
+      "desktopAction": "sync-live-zone",
+      "expectText": [
+        "Download ccpatio-hub-shipping.zip (v1.8.23)",
+        "Live Production Actions (Requires Confirmation)",
+        "Push Certified Catalog to WooCommerce"
+      ]
+    },
+    {
+      "id": "phone-home",
+      "labelPlainEnglish": "Phone app — Home",
+      "captionPlainEnglish": "The staff phone app home screen still loads in both themes after the desktop changes.",
+      "urlPath": "/m"
+    },
+    {
+      "id": "phone-products",
+      "labelPlainEnglish": "Phone app — Products",
+      "captionPlainEnglish": "The phone Products list.",
+      "urlPath": "/m/products"
+    },
+    {
+      "id": "apps-feeds-card",
+      "labelPlainEnglish": "Apps — Storefront Quality & Feeds card",
+      "captionPlainEnglish": "The Apps screen scrolled to the Storefront Quality & Feeds card: products ready, products held back with the reason in plain words (including Not live on website yet), and 3D stand-ins kept out.",
+      "urlPath": "/m/apps",
+      "expectText": [
+        "Storefront Quality & Feeds"
+      ],
+      "expectSelectorCount": [
+        {
+          "selector": "[data-m-app-tile=\"feeds\"]",
+          "exact": 1
+        }
+      ],
+      "scrollToSelector": "[data-m-app-tile=\"feeds\"]"
+    }
+  ],
+  "partnerDeniedPaths": [
+    "/m",
+    "/m/products",
+    "/m/apps",
+    "/m/apps/team",
+    "/m/capture",
+    "/api/m/products",
+    "/api/m/photos/sign",
+    "/m/docs",
+    "/m/review",
+    "/api/m/review/decide",
+    "/m/delivery",
+    "/api/m/delivery/30959",
+    "/api/m/diagnostics/feeds",
+    "/m/products/QA-SKU-INVALID",
+    "/api/m/photos/commit",
+    "/api/m/docs/customer",
+    "/api/m/docs/private/qa-doc/qa.pdf",
+    "/m/delivery/30959",
+    "/m/open"
+  ]
+}

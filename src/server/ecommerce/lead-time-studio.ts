@@ -15,6 +15,7 @@
  * website sync runs `assertCatalogWriteAllowed()` first (423 in Practice / log mode) and then the
  * existing `pushSkuToWoo` path with all of its approver / partner / price gates.
  */
+import { actorDisplayName } from "@/lib/privacy/actor-display-name";
 import { and, eq, ilike, inArray } from "drizzle-orm";
 import { GHL_EMBED_PRINCIPAL_EMAIL } from "@/lib/pim-audit";
 import { getDb } from "@/server/db/client";
@@ -166,8 +167,12 @@ export async function getLeadTimeStudioView(
         label: LEAD_TIME_ORIGIN_LABELS[originKind],
         ...DEFAULT_LEAD_TIMES[originKind],
       })),
-      // Partner views never see who edited a rule.
-      rules: loaded.rules.map((r) => (access.partner ? { ...r, updatedByEmail: null } : r)),
+      // Partner views never see who edited a rule; staff see a display name (Phase 8, O-6: no emails).
+      rules: loaded.rules.map((r) => ({
+        ...r,
+        updatedByEmail: null,
+        updatedByName: access.partner ? null : actorDisplayName(r.updatedByEmail ?? null),
+      })),
       notice: loaded.status === "ready" ? null : LEAD_TIME_COPY.pendingMigration,
     },
   };

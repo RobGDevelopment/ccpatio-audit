@@ -1,6 +1,7 @@
 "use server";
 
 import { getDb } from "@/server/db/client";
+import { actorDisplayName } from "@/lib/privacy/actor-display-name";
 import { PARTNER_LIVE_PUSH_DENIED_MESSAGE } from "@/lib/partner-live-push-message";
 import { createClient } from "@/utils/supabase/server";
 import { commercialOverrideAllowed } from "@/server/quotes/override-role";
@@ -4636,7 +4637,8 @@ function toFinishAssetView(r: Awaited<ReturnType<typeof listFinishAssets>>[numbe
     textureWidthPx: r.texture_width_px ?? null,
     textureHeightPx: r.texture_height_px ?? null,
     qualityStatus: r.quality_status,
-    uploadedBy: r.uploaded_by,
+    // Phase 8 (O-6): a display name, never the uploader's email (sentinels pass through).
+    uploadedBy: actorDisplayName(r.uploaded_by),
     updatedAt: r.updated_at.toISOString(),
     vendorSku: r.vendor_sku ?? null,
   };
@@ -5733,7 +5735,7 @@ export async function getProduct3dSlots(
         usdzUrl: row.usdz,
         posterUrl: row.poster,
         fileSize: row.size,
-        uploadedBy: row.by,
+        uploadedBy: actorDisplayName(row.by),
         updatedAt: row.at ? row.at.toISOString() : null,
         materialSlots: normalizeMaterialSlots(row.slots),
         sha256,

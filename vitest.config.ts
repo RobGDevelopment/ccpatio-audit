@@ -1,5 +1,8 @@
 import path from "node:path";
 import { defineConfig } from "vitest/config";
+// Phase 8: the reporter runs in this (main) process and prints slow / failing test titles, some of
+// which name a fixture address. Mask them here too; workers get the same mask via setupFiles.
+import "./tests/setup-mask-console-emails";
 
 /** Live Postgres suites. CI sets POSTGRES_URL to 127.0.0.1 and has no server. */
 const dbIntegrationTests = [
@@ -148,7 +151,7 @@ const ciKnownFailing = [
 export default defineConfig({
   test: {
     environment: "node",
-    setupFiles: ["./tests/setup-env.ts"],
+    setupFiles: ["./tests/setup-env.ts", "./tests/setup-mask-console-emails.ts"],
     testTimeout: 30_000,
     exclude: [
       "**/node_modules/**",

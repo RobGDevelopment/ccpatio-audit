@@ -206,7 +206,40 @@ import NewStorefrontProductModal from "./NewStorefrontProductModal";
 import AddFamilyVariantModal from "./AddFamilyVariantModal";
 import { WooHarvestDiffModal } from "./WooHarvestDiffModal";
 import { LeadTimeStudioModal } from "./LeadTimeStudioModal";
-import type { WebsiteFamilyCard } from "@/server/ecommerce/website-families";
+import HubSystemPulse from "./HubSystemPulse";
+import CascadingCatalogExplorer, { type ExplorerView } from "./CascadingCatalogExplorer";
+import HubInteractiveTourModal from "./HubInteractiveTourModal";
+import LiveProductionActionsZone, { confirmLiveAction } from "./LiveProductionActionsZone";
+import { getLeadTimeStudioAction } from "../lead-time-actions";
+import {
+  ALL_COLLECTIONS_KEY,
+  catalogReadinessMeter,
+  effectiveLens,
+  familyReadinessDots,
+  inCollection,
+  matchesFurnitureType,
+  matchesReadinessLens,
+  readinessDotsFor,
+  startingMsrpLabel,
+  type ExplorerRow,
+  type ReadinessLensKey,
+  type StudioCardMeta,
+} from "@/lib/catalog/cascading-explorer";
+import { buildShipPillLabel, type LeadTimeCatalogItem } from "@/lib/catalog/lead-time-picker";
+import type { TourDestination, TourStats } from "@/lib/hub/interactive-tour";
+import {
+  familyRuleSkuAmong,
+  indexLeadTimeRules,
+  publicVendorBrand,
+  resolveLeadTime,
+  resolveLeadTimeOriginKind,
+  type LeadTimeRule,
+} from "@/server/ecommerce/lead-time-rules-pure";
+import {
+  buildWebsiteFamilyCards,
+  formatBuildDims,
+  type WebsiteFamilyCard,
+} from "@/server/ecommerce/website-families";
 import type { StackLayerPill } from "@/server/ecommerce/executive-stack-health";
 import { formatFinishRepeatScaleLabel } from "@/lib/finish-physical-scale";
 import {
@@ -928,6 +961,24 @@ export default function EcommerceCertificationPortal({
   const [activityDrawerOpen, setActivityDrawerOpen] = useState(false);
   // Phase 7: Build & Ship Lead-Time Studio (partners open it read-only; saves answer 403).
   const [leadTimeStudioOpen, setLeadTimeStudioOpen] = useState(false);
+  // Phase 8: ✨ Walk Me Through tour + Cascading Explorer (collection → type → readiness lens).
+  const [tourOpen, setTourOpen] = useState(false);
+  const [explorerCollection, setExplorerCollection] = useState<string>(ALL_COLLECTIONS_KEY);
+  const [explorerLens, setExplorerLens] = useState<ReadinessLensKey>("all");
+  const [leadTimeRules, setLeadTimeRules] = useState<LeadTimeRule[]>([]);
+  useEffect(() => {
+    // Read-only: stored lead-time rules for the Build & Ship pill on each card (defaults if none).
+    let cancelled = false;
+    void getLeadTimeStudioAction(embedToken)
+      .then((res) => {
+        if (cancelled || !res || !("rules" in res) || !Array.isArray(res.rules)) return;
+        setLeadTimeRules(res.rules as LeadTimeRule[]);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [embedToken]);
   const [intakeItems, setIntakeItems] = useState<FinishIntakeView[]>(() => initialIntake ?? []);
   const [intakeError, setIntakeError] = useState<string | null>(null);
   const [intakeLoading, setIntakeLoading] = useState(false);
@@ -1026,6 +1077,7 @@ export default function EcommerceCertificationPortal({
   const [partnerHandoffUrl, setPartnerHandoffUrl] = useState<string>("");
   const [domainsInput, setDomainsInput] = useState("primeview.com, ccpatio.com");
   const [emailsInput, setEmailsInput] = useState("");
+  const [allowedEmailsEditing, setAllowedEmailsEditing] = useState(false);
   const [policySaving, setPolicySaving] = useState(false);
   const [partnerStorefrontLayout, setPartnerStorefrontLayout] =
     useState<PartnerStorefrontLayoutHandoff | null>(null);
@@ -1453,38 +1505,220 @@ export default function EcommerceCertificationPortal({
     [listings],
   );
 
+  /**
+   * Phase 8: one readiness row per listing (photo · net sizes · copy & price · Mia certified ·
+   * live on website) for the Cascading Explorer, System Pulse meter and Studio View cards.
+   */
+  const explorerRowById = useMemo(() => {
+    const map = new Map<string, ExplorerRow>();
+    for (const l of listings) {
+      const vendor = l.thirdParty?.vendorName ?? null;
+      const origin = resolveLeadTimeOriginKind({
+        globalSku: l.globalSku,
+        vendorName: vendor,
+        productName: l.productName,
+        collectionLabel: l.collectionLabel,
+      });
+      const hasPrice = Boolean(l.aluminumMsrp || (l.aluminumMsrpValue != null && l.aluminumMsrpValue > 0));
+      const hasCopy = Boolean((l.marketingDescription ?? "").replace(/<[^>]*>/g, "").trim());
+      map.set(l.id, {
+        id: l.id,
+        globalSku: l.globalSku,
+        productName: l.productName,
+        collectionLabel: l.collectionLabel,
+        partnerBrand: origin === "third_party" ? publicVendorBrand(vendor || l.collectionLabel) || null : null,
+        isLive: isPhase1Launch(l.launchPhase),
+        miaCertified: Boolean(l.miaApproved),
+        hasPhoto: Boolean(l.imageUrl || l.galleryImageUrls?.[0]),
+        hasNetSizes: Boolean(
+          formatBuildDims({
+            width: l.overallWidthIn,
+            depth: l.overallDepthIn,
+            height: l.overallHeightIn,
+            diameter: l.diameterIn,
+          }),
+        ),
+        hasCopyAndPrice: hasPrice && hasCopy,
+      });
+    }
+    return map;
+  }, [listings]);
+
+  /** Explorer base: the storefront rows in the current website launch group. */
+  const explorerBaseRows = useMemo(
+    () =>
+      filterByLaunchPhaseScope(
+        listings
+          .filter((l) => !isExcludedFromMiaStorefrontTabs(l.globalSku))
+          .map((l) => ({ ...l, launchPhase: l.launchPhase ?? "later" })),
+        launchPhaseScope,
+      )
+        .map((l) => explorerRowById.get(l.id))
+        .filter((r): r is ExplorerRow => Boolean(r)),
+    [listings, launchPhaseScope, explorerRowById],
+  );
+
+  /** System Pulse meter over every storefront row (not just the current filter). */
+  const pulseMeter = useMemo(
+    () =>
+      catalogReadinessMeter(
+        listings
+          .filter((l) => !isExcludedFromMiaStorefrontTabs(l.globalSku))
+          .map((l) => explorerRowById.get(l.id))
+          .filter((r): r is ExplorerRow => Boolean(r)),
+      ),
+    [listings, explorerRowById],
+  );
+
+  /** Phase 8: listing lookup by SKU for Studio View cards (hero, dots, Build & Ship pill). */
+  const listingBySku = useMemo(() => {
+    const map = new Map<string, Phase1Listing>();
+    for (const l of listings) {
+      map.set(l.globalSku.toUpperCase(), l);
+      if (l.wooSku) map.set(l.wooSku.toUpperCase(), l);
+    }
+    return map;
+  }, [listings]);
+  const leadTimeIndex = useMemo(() => indexLeadTimeRules(leadTimeRules), [leadTimeRules]);
+
+  const studioMetaFor = useCallback(
+    (card: WebsiteFamilyCard): StudioCardMeta | null => {
+      const members = card.children
+        .map((c) => listingBySku.get(c.globalSku.toUpperCase()))
+        .filter((l): l is Phase1Listing => Boolean(l));
+      const first = members[0] ?? null;
+      const heroUrl =
+        card.children.find((c) => c.imageUrl)?.imageUrl ??
+        members.find((l) => l.imageUrl || l.galleryImageUrls?.[0])?.imageUrl ??
+        members.find((l) => l.galleryImageUrls?.[0])?.galleryImageUrls?.[0] ??
+        null;
+      const dims = card.children.map((c) => c.buildDimsLabel).filter((d): d is string => Boolean(d));
+      const netDims = dims.length === 0 ? null : dims.length === 1 ? dims[0]! : `${dims[0]} + ${dims.length - 1} more`;
+      const dots = familyReadinessDots(
+        members.map((l) => {
+          const r = explorerRowById.get(l.id);
+          return r
+            ? readinessDotsFor(r)
+            : { photo: false, netSizes: false, copyAndPrice: false, miaCertified: Boolean(l.miaApproved) };
+        }),
+      );
+      let shipPill: string | null = null;
+      if (first) {
+        const vendorName = first.thirdParty?.vendorName ?? null;
+        const originKind = resolveLeadTimeOriginKind({
+          globalSku: first.globalSku,
+          vendorName,
+          productName: first.productName,
+          collectionLabel: first.collectionLabel,
+        });
+        const resolved = resolveLeadTime(
+          {
+            globalSku: first.globalSku,
+            familySku: familyRuleSkuAmong(
+              card.children.map((c) => c.globalSku),
+              leadTimeIndex,
+            ),
+            vendorName,
+            originKind,
+          },
+          leadTimeIndex,
+        );
+        shipPill = buildShipPillLabel(resolved);
+      }
+      return {
+        heroUrl,
+        netDims,
+        startingMsrp: startingMsrpLabel(card.children.map((c) => c.aluminumMsrp)),
+        dots,
+        shipPill,
+      };
+    },
+    [listingBySku, explorerRowById, leadTimeIndex],
+  );
+
+  /** Phase 8: brand / family / product choices for the Lead-Time Studio picker. */
+  const leadTimeCatalog = useMemo<LeadTimeCatalogItem[]>(() => {
+    const storefront = listings.filter((l) => !isExcludedFromMiaStorefrontTabs(l.globalSku));
+    // Same website-family grouping as Studio View, so "Product Family" lists real families.
+    const familyOf = new Map<string, { title: string; skus: string[] }>();
+    if (leadTimeStudioOpen) {
+      for (const card of buildWebsiteFamilyCards(
+        storefront.map((l) => ({
+          id: l.id,
+          globalSku: l.globalSku,
+          wooSku: l.wooSku,
+          productName: l.productName,
+          storefrontDisplayTitle: (l as { storefrontDisplayTitle?: string | null }).storefrontDisplayTitle ?? null,
+          attributes: (l.attributes ?? {}) as Record<string, unknown>,
+          aluminumMsrpValue: l.aluminumMsrpValue ?? null,
+          collectionLabel: l.collectionLabel,
+        })),
+      )) {
+        const skus = card.children.map((c) => c.globalSku);
+        for (const sku of skus) familyOf.set(sku.toUpperCase(), { title: card.familyTitle, skus });
+      }
+    }
+    return storefront.map((l) => {
+      const fam = familyOf.get(l.globalSku.toUpperCase());
+      return {
+        globalSku: l.globalSku,
+        productName: l.productName,
+        collectionLabel: l.collectionLabel,
+        vendorName: l.thirdParty?.vendorName ?? null,
+        familyTitle: fam && fam.skus.length > 1 ? fam.title : null,
+        familySkus: fam && fam.skus.length > 1 ? fam.skus : null,
+      };
+    });
+  }, [listings, leadTimeStudioOpen]);
+
+  /** Phase 8: live numbers for the ✨ Walk Me Through tour. */
+  const tourStats = useMemo<TourStats>(() => {
+    const storefront = listings.filter((l) => !isExcludedFromMiaStorefrontTabs(l.globalSku));
+    const rowsForTour = storefront
+      .map((l) => explorerRowById.get(l.id))
+      .filter((r): r is ExplorerRow => Boolean(r));
+    return {
+      products: storefront.length,
+      collections: new Set(storefront.map((l) => l.collectionLabel || "Uncategorized")).size,
+      withPhoto: rowsForTour.filter((r) => r.hasPhoto).length,
+      missingPhoto: rowsForTour.filter((r) => !r.hasPhoto).length,
+      curatedGalleries: storefront.filter((l) => Boolean(l.galleryCurated)).length,
+      withAddOns: storefront.filter((l) => (l.assignedAddons?.length ?? 0) > 0).length,
+      leadTimeRules: leadTimeRules.length,
+      live: pulseMeter.live,
+      miaCertified: pulseMeter.miaCertified,
+      readyToCertify: rowsForTour.filter((r) => matchesReadinessLens(r, "ready_to_certify")).length,
+      readyForSearchAndAi: pulseMeter.readyForSearchAndAi,
+    };
+  }, [listings, explorerRowById, leadTimeRules, pulseMeter]);
+
+  const explorerView: ExplorerView = tab3View === "families" ? "studio" : "compact";
+  const advancedFiltersActive = readinessFilter !== "none";
+
+  /** The lens the explorer shows as active (an emptied warning lens falls back to All). */
+  const explorerActiveLens = useMemo(
+    () =>
+      effectiveLens(explorerBaseRows, {
+        collectionKey: explorerCollection,
+        furnitureType: productTypeFilter,
+        lens: explorerLens,
+      }),
+    [explorerBaseRows, explorerCollection, productTypeFilter, explorerLens],
+  );
+
   const productRows = useMemo(() => {
     const q = search.toLowerCase().trim();
-    const typeMatch = (name: string) => {
-      const n = name.toLowerCase();
-      switch (productTypeFilter) {
-        case "sofas":
-          return n.includes("sofa") || n.includes("sectional");
-        case "chairs":
-          return n.includes("chair") || n.includes("lounger") || n.includes("chaise");
-        case "tables":
-          return n.includes("table") || n.includes("dining");
-        case "ottomans":
-          return n.includes("ottoman") || n.includes("bench");
-        case "swings":
-          return n.includes("swing");
-        case "misc":
-          return (
-            n.includes("umbrella") ||
-            n.includes("heater") ||
-            n.includes("lamp") ||
-            n.includes("pool")
-          );
-        default:
-          return true;
-      }
-    };
+    // Phase 8: same name rules as before, from the shared pure module (+ "daybed" under swings).
+    const typeMatch = (name: string) => matchesFurnitureType(name, productTypeFilter);
     let filtered = listings
       .filter((l) => {
         // PR #26: hide canaries / 3P-* fabrics / factory sub-parts from storefront tabs.
         if (isExcludedFromMiaStorefrontTabs(l.globalSku)) return false;
         if (collection && l.collectionLabel !== collection) return false;
         if (!typeMatch(l.productName)) return false;
+        const explorerRow = explorerRowById.get(l.id);
+        if (explorerRow && !inCollection(explorerRow, explorerCollection)) return false;
+        if (explorerRow && !matchesReadinessLens(explorerRow, explorerActiveLens)) return false;
         if (statusFilter === "approved" && !l.miaApproved) return false;
         if (
           statusFilter === "spot_check" &&
@@ -1621,6 +1855,9 @@ export default function EcommerceCertificationPortal({
     tab3View,
     launchPhaseScope,
     openQcSkus,
+    explorerRowById,
+    explorerCollection,
+    explorerActiveLens,
   ]);
 
   const launchPhaseCounts = useMemo(
@@ -1822,7 +2059,67 @@ export default function EcommerceCertificationPortal({
     >
       <BuildVersionGuard />
       <div className="w-full max-w-none px-5 py-6 xl:px-8">
-        {/* Row 1: Compact sticky header */}
+        {/* Phase 8: Live System Pulse (breathing dot · store target · readiness meter · System Status). */}
+        <HubSystemPulse
+          meter={pulseMeter}
+          loading={listingsLoading}
+          publishingLive={stagingGuardrail.liveWrite}
+          fallbackStoreLabel={stagingGuardrail.label}
+          utilityActions={
+            <>
+                  {!isPartnerLinkSession ? (
+                    <StaffIdentityPill
+                      embedKey={staffEmbedKey}
+                      prefillEmail={staffPrefillEmail}
+                      onToast={onToast}
+                    />
+                  ) : null}
+                  {/* Stack Health popover — hidden for partner-link sessions */}
+                  {!isPartnerLinkSession ? (
+                    <details className="relative" data-testid="stack-health-popover">
+                      <summary className="cursor-pointer list-none rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 max-md:inline-flex max-md:min-h-11 max-md:items-center max-md:text-xs">
+                        Stack Health ▾
+                      </summary>
+                      <div
+                        className="absolute right-0 top-full z-40 mt-1 w-[420px] rounded-xl border border-slate-200 bg-white p-3 shadow-xl max-md:fixed max-md:inset-x-3 max-md:top-16 max-md:mt-0 max-md:w-auto max-md:max-w-[calc(100vw-1.5rem)] max-md:max-h-[calc(100dvh-5rem)] max-md:overflow-x-hidden max-md:overflow-y-auto max-md:[&_.flex]:flex-wrap max-md:[&_*]:min-w-0 max-md:[&_button]:min-h-11"
+                        data-testid="stack-health-popover-panel"
+                      >
+                        {/* Phones: the fixed panel covers its own <summary>, so give it a close control. */}
+                        <button
+                          type="button"
+                          data-testid="stack-health-popover-close"
+                          aria-label="Close Stack Health"
+                          onClick={(e) => {
+                            const d = e.currentTarget.closest("details");
+                            if (d) d.open = false;
+                          }}
+                          className="mb-2 hidden w-full items-center justify-center rounded-lg border border-slate-300 bg-slate-50 text-xs font-semibold text-slate-800 max-md:inline-flex"
+                        >
+                          Close Stack Health ✕
+                        </button>
+                        <ExecutiveStackHealthStrip
+                          onToast={onToast}
+                          initialLayers={sanitizedInitialStackLayers}
+                          onDrawerAction={handleDrawerAction}
+                        />
+                      </div>
+                    </details>
+                  ) : null}
+                  {!isPartnerLinkSession ? (
+                    <button
+                      type="button"
+                      data-testid="portal-activity-log-btn"
+                      onClick={() => setActivityDrawerOpen(true)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 max-md:min-h-11 max-md:text-xs"
+                    >
+                      <Activity className="h-3.5 w-3.5" />
+                      Activity Log &amp; Undo
+                    </button>
+                  ) : null}
+            </>
+          }
+        />
+        {/* Row 1: Compact sticky header (title + primary daily tools) */}
         <div
           className="sticky top-0 z-30 flex h-12 items-center justify-between gap-3 border-b border-[#CBD5E1] bg-white px-5 max-md:static max-md:h-auto max-md:flex-wrap max-md:gap-2 max-md:px-3 max-md:py-2"
           data-testid="portal-header"
@@ -1836,7 +2133,7 @@ export default function EcommerceCertificationPortal({
                 className="hidden md:inline-flex items-center rounded-full border border-emerald-300 bg-emerald-50 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-900"
                 data-testid="partner-session-badge"
               >
-                Partner: {partnerIdentity.name} ({partnerIdentity.email})
+                Partner: {partnerIdentity.name}
               </span>
             ) : null}
             <span className="hidden sm:inline-flex items-center gap-2 text-[11px] text-slate-700">
@@ -1845,61 +2142,20 @@ export default function EcommerceCertificationPortal({
                 : `${purchasableSkuCount} Products · ${assets.length} Finishes · ${approvedShown} Approved`}
             </span>
           </div>
-          <div className="flex items-center gap-2 max-md:w-full max-md:flex-wrap">
-            {!isPartnerLinkSession ? (
-              <StaffIdentityPill
-                embedKey={staffEmbedKey}
-                prefillEmail={staffPrefillEmail}
-                onToast={onToast}
-              />
-            ) : null}
-            {/* Stack Health popover — hidden for partner-link sessions */}
-            {!isPartnerLinkSession ? (
-              <details className="relative" data-testid="stack-health-popover">
-                <summary className="cursor-pointer list-none rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 max-md:inline-flex max-md:min-h-11 max-md:items-center max-md:text-xs">
-                  Stack Health ▾
-                </summary>
-                <div
-                  className="absolute right-0 top-full z-40 mt-1 w-[420px] rounded-xl border border-slate-200 bg-white p-3 shadow-xl max-md:fixed max-md:inset-x-3 max-md:top-16 max-md:mt-0 max-md:w-auto max-md:max-w-[calc(100vw-1.5rem)] max-md:max-h-[calc(100dvh-5rem)] max-md:overflow-x-hidden max-md:overflow-y-auto max-md:[&_.flex]:flex-wrap max-md:[&_*]:min-w-0 max-md:[&_button]:min-h-11"
-                  data-testid="stack-health-popover-panel"
-                >
-                  {/* Phones: the fixed panel covers its own <summary>, so give it a close control. */}
-                  <button
-                    type="button"
-                    data-testid="stack-health-popover-close"
-                    aria-label="Close Stack Health"
-                    onClick={(e) => {
-                      const d = e.currentTarget.closest("details");
-                      if (d) d.open = false;
-                    }}
-                    className="mb-2 hidden w-full items-center justify-center rounded-lg border border-slate-300 bg-slate-50 text-xs font-semibold text-slate-800 max-md:inline-flex"
-                  >
-                    Close Stack Health ✕
-                  </button>
-                  <ExecutiveStackHealthStrip
-                    onToast={onToast}
-                    initialLayers={sanitizedInitialStackLayers}
-                    onDrawerAction={handleDrawerAction}
-                  />
-                </div>
-              </details>
-            ) : null}
-            {!isPartnerLinkSession ? (
-              <button
-                type="button"
-                data-testid="portal-activity-log-btn"
-                onClick={() => setActivityDrawerOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 max-md:min-h-11 max-md:text-xs"
-              >
-                <Activity className="h-3.5 w-3.5" />
-                Activity Log &amp; Undo
-              </button>
-            ) : null}
+          <div className="flex items-center gap-2 max-md:w-full max-md:flex-wrap" data-testid="portal-primary-actions">
+            <button
+              type="button"
+              data-testid="hub-tour-launch-btn"
+              onClick={() => setTourOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-[11px] font-semibold text-white shadow-sm hover:bg-slate-800 max-md:min-h-11 max-md:text-xs"
+            >
+              ✨ Walk Me Through
+            </button>
             <button
               type="button"
               data-testid="portal-lead-time-studio-btn"
               onClick={() => setLeadTimeStudioOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 max-md:min-h-11 max-md:text-xs"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-600 bg-emerald-50 px-3 py-1.5 text-[11px] font-semibold text-emerald-900 shadow-sm hover:bg-emerald-100 max-md:min-h-11 max-md:text-xs"
             >
               <Clock className="h-3.5 w-3.5" />
               Build &amp; Ship Lead Times
@@ -2662,167 +2918,201 @@ export default function EcommerceCertificationPortal({
             className="mt-6 space-y-4 px-5 max-md:mt-3 max-md:px-2 max-md:[&_button]:min-h-11 max-md:[&_select]:min-h-11 max-md:[&_section]:max-w-full max-md:[&_section]:min-w-0 max-md:[&_section>header>*]:basis-full max-md:[&_section>header>*]:w-full"
             data-testid="portal-panel-products"
           >
+            {/* Phase 8: Cascading Explorer — collection → furniture type → readiness lens. */}
+            <CascadingCatalogExplorer
+              rows={explorerBaseRows}
+              loading={listingsLoading}
+              selection={{
+                collectionKey: explorerCollection,
+                furnitureType: productTypeFilter,
+                lens: explorerActiveLens,
+              }}
+              onSelectionChange={(next) => {
+                setExplorerCollection(next.collectionKey);
+                setProductTypeFilter(next.furnitureType);
+                setExplorerLens(next.lens);
+              }}
+              view={explorerView}
+              onViewChange={(next: ExplorerView) => setTab3View(next === "studio" ? "families" : "all")}
+              searchSlot={
+                <>
+                  <div className="relative w-64 max-md:w-full lg:w-80" data-testid="portal-product-search">
+                    <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-700" />
+                    <input
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                      placeholder="Search SKU…"
+                      className="h-8 w-full rounded-lg border border-slate-300 bg-white pl-8 pr-2 text-xs text-slate-700 placeholder:text-slate-400"
+                      data-testid="portal-search-input"
+                    />
+                  </div>
+                </>
+              }
+              scopeSlot={
+                <>
+                  {/* Phase 1 Launch scope — default Phase 1 Only */}
+                  <div
+                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50/60 p-0.5"
+                    data-testid="launch-phase-scope-toggle"
+                    title="Phase 1 Launch filter"
+                  >
+                    <button
+                      type="button"
+                      data-testid="launch-phase-scope-phase1"
+                      onClick={() => {
+                        setShowOffWebsiteCatalog(false);
+                        setLaunchPhaseScope("phase1_only");
+                      }}
+                      className={`rounded-md px-3 py-1 text-[10px] font-semibold transition-colors ${
+                        !showOffWebsiteCatalog && launchPhaseScope === "phase1_only"
+                          ? "bg-emerald-700 text-white"
+                          : "text-emerald-900 hover:bg-emerald-100"
+                      }`}
+                    >
+                      {phase1ScopePillLabel(launchPhaseCounts.phase1 || PHASE1_SKU_COUNT)}
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="launch-phase-scope-phase2"
+                      onClick={() => {
+                        setShowOffWebsiteCatalog(false);
+                        setLaunchPhaseScope("phase2_only");
+                      }}
+                      className={`rounded-md px-3 py-1 text-[10px] font-semibold transition-colors ${
+                        !showOffWebsiteCatalog && launchPhaseScope === "phase2_only"
+                          ? "bg-emerald-700 text-white"
+                          : "text-emerald-900 hover:bg-emerald-100"
+                      }`}
+                    >
+                      {LAUNCH_PHASE_SCOPE_LABELS.phase2_only} ({launchPhaseCounts.later})
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="launch-phase-scope-all"
+                      onClick={() => {
+                        setShowOffWebsiteCatalog(false);
+                        setLaunchPhaseScope("all_phases");
+                      }}
+                      className={`rounded-md px-3 py-1 text-[10px] font-semibold transition-colors ${
+                        !showOffWebsiteCatalog && launchPhaseScope === "all_phases"
+                          ? "bg-emerald-700 text-white"
+                          : "text-emerald-900 hover:bg-emerald-100"
+                      }`}
+                    >
+                      {LAUNCH_PHASE_SCOPE_LABELS.all_phases} ({launchPhaseCounts.total})
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="launch-phase-scope-off-website"
+                      onClick={() => setShowOffWebsiteCatalog(true)}
+                      className={`rounded-md px-3 py-1 text-[10px] font-semibold transition-colors ${
+                        showOffWebsiteCatalog
+                          ? "bg-slate-900 text-white"
+                          : "text-slate-700 hover:bg-emerald-100"
+                      }`}
+                    >
+                      Off Website / Factory Catalog
+                      {offWebsiteCount != null ? ` (${offWebsiteCount})` : ""}
+                    </button>
+                  </div>
+                </>
+              }
+            />
             {/* Compact toolbar */}
             <div
               className="flex min-h-11 flex-wrap items-center gap-2 rounded-xl border border-[#CBD5E1] bg-white px-3 py-1.5 shadow-2xs max-md:px-2 max-md:py-2 max-md:[&>*]:max-w-full max-md:[&_.inline-flex]:flex-wrap max-md:[&_button]:min-h-11 max-md:[&_select]:min-h-11 max-md:[&_select]:flex-1 max-md:[&_select]:text-base max-md:[&_input]:min-h-11 max-md:[&_input]:text-base"
               data-testid="portal-products-toolbar"
             >
-              <div className="relative w-64 max-md:w-full" data-testid="portal-product-search">
-                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-700" />
-                <input
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Search SKU…"
-                  className="h-8 w-full rounded-lg border border-slate-300 bg-white pl-8 pr-2 text-xs text-slate-700 placeholder:text-slate-400"
-                  data-testid="portal-search-input"
-                />
-              </div>
-              <select
-                value={productTypeFilter}
-                onChange={(e) => setProductTypeFilter(e.target.value as ProductTypeFilter)}
-                className="h-8 rounded-lg border border-slate-300 bg-white px-2 text-xs text-slate-700"
-                data-testid="portal-category-select"
-              >
-                <option value="all">All Categories</option>
-                <option value="sofas">Sofas &amp; Sectionals</option>
-                <option value="chairs">Chairs &amp; Loungers</option>
-                <option value="tables">Tables</option>
-                <option value="ottomans">Ottomans</option>
-                <option value="misc">Daybeds / Umbrellas / Heaters</option>
-              </select>
-              <select
-                value={readinessFilter}
-                onChange={(e) => {
-                  const key = e.target.value as ReadinessFilter;
-                  setReadinessFilter(key);
-                  if (key === "spot_check") setStatusFilter("spot_check");
-                  else if (key === "approved") setStatusFilter("approved");
-                  else setStatusFilter("all");
-                  if (key === "archived") void loadArchivedProducts();
-                }}
-                className="h-8 rounded-lg border border-slate-300 bg-white px-2 text-xs text-slate-700"
-                data-testid="portal-readiness-select"
-              >
-                <option value="none">All Statuses</option>
-                <option value="approved">Certified &amp; Complete</option>
-                <option value="spot_check">Needs Attention</option>
-                <option value="open_qc">Open QC Notes</option>
-                <option value="missing_dims">Missing Build/Crate Dims</option>
-                <option value="needs_price">Mia Approved · Needs Price</option>
-                <option value="unlinked_sku">Mia Approved · Unlinked SKU</option>
-                <option value="missing_media">Legacy Media Only</option>
-                <option value="archived">Archived</option>
-              </select>
-              {/* Segmented All SKUs | Website Families */}
-              <div className="inline-flex rounded-lg border border-slate-300 bg-white p-0.5">
-                <button
-                  type="button"
-                  data-testid="tab3-view-all"
-                  onClick={() => setTab3View("all")}
-                  className={`rounded-md px-3 py-1 text-[10px] font-semibold transition-colors ${
-                    tab3View !== "families"
-                      ? "bg-slate-900 text-white"
-                      : "text-slate-700 hover:text-slate-900"
-                  }`}
-                >
-                  All SKUs
-                </button>
-                <button
-                  type="button"
-                  data-testid="tab3-view-families"
-                  onClick={() => setTab3View("families")}
-                  className={`rounded-md px-3 py-1 text-[10px] font-semibold transition-colors ${
-                    tab3View === "families"
-                      ? "bg-slate-900 text-white"
-                      : "text-slate-700 hover:text-slate-900"
-                  }`}
-                >
-                  Website Families
-                </button>
-              </div>
-              {/* Phase 1 Launch scope — default Phase 1 Only */}
-              <div
-                className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50/60 p-0.5"
-                data-testid="launch-phase-scope-toggle"
-                title="Phase 1 Launch filter"
-              >
-                <button
-                  type="button"
-                  data-testid="launch-phase-scope-phase1"
-                  onClick={() => {
-                    setShowOffWebsiteCatalog(false);
-                    setLaunchPhaseScope("phase1_only");
-                  }}
-                  className={`rounded-md px-3 py-1 text-[10px] font-semibold transition-colors ${
-                    !showOffWebsiteCatalog && launchPhaseScope === "phase1_only"
-                      ? "bg-emerald-700 text-white"
-                      : "text-emerald-900 hover:bg-emerald-100"
-                  }`}
-                >
-                  {phase1ScopePillLabel(launchPhaseCounts.phase1 || PHASE1_SKU_COUNT)}
-                </button>
-                <button
-                  type="button"
-                  data-testid="launch-phase-scope-phase2"
-                  onClick={() => {
-                    setShowOffWebsiteCatalog(false);
-                    setLaunchPhaseScope("phase2_only");
-                  }}
-                  className={`rounded-md px-3 py-1 text-[10px] font-semibold transition-colors ${
-                    !showOffWebsiteCatalog && launchPhaseScope === "phase2_only"
-                      ? "bg-emerald-700 text-white"
-                      : "text-emerald-900 hover:bg-emerald-100"
-                  }`}
-                >
-                  {LAUNCH_PHASE_SCOPE_LABELS.phase2_only} ({launchPhaseCounts.later})
-                </button>
-                <button
-                  type="button"
-                  data-testid="launch-phase-scope-all"
-                  onClick={() => {
-                    setShowOffWebsiteCatalog(false);
-                    setLaunchPhaseScope("all_phases");
-                  }}
-                  className={`rounded-md px-3 py-1 text-[10px] font-semibold transition-colors ${
-                    !showOffWebsiteCatalog && launchPhaseScope === "all_phases"
-                      ? "bg-emerald-700 text-white"
-                      : "text-emerald-900 hover:bg-emerald-100"
-                  }`}
-                >
-                  {LAUNCH_PHASE_SCOPE_LABELS.all_phases} ({launchPhaseCounts.total})
-                </button>
-                <button
-                  type="button"
-                  data-testid="launch-phase-scope-off-website"
-                  onClick={() => setShowOffWebsiteCatalog(true)}
-                  className={`rounded-md px-3 py-1 text-[10px] font-semibold transition-colors ${
-                    showOffWebsiteCatalog
-                      ? "bg-slate-900 text-white"
-                      : "text-slate-700 hover:bg-emerald-100"
-                  }`}
-                >
-                  Off Website / Factory Catalog
-                  {offWebsiteCount != null ? ` (${offWebsiteCount})` : ""}
-                </button>
-              </div>
-              {!showOffWebsiteCatalog ? (
-                <div
-                  className="inline-flex flex-wrap items-center gap-1"
-                  data-testid="storefront-commerce-badge-legend"
-                >
-                  {(Object.keys(STOREFRONT_COMMERCE_BADGE_LABELS) as StorefrontCommerceBadge[]).map(
-                    (key) => (
-                      <span
-                        key={key}
-                        data-testid={`storefront-commerce-badge-count-${key}`}
-                        className={`rounded-full border px-2 py-0.5 text-[9px] font-bold tracking-wide ${COMMERCE_BADGE_CLASS[key]}`}
-                      >
-                        {STOREFRONT_COMMERCE_BADGE_LABELS[key]} · {commerceBadgeCounts[key]}
-                      </span>
-                    ),
-                  )}
+              {/* Phase 8: secondary filters & legacy views stay one click away (all hooks unchanged). */}
+              <details className="group min-w-0" data-testid="portal-advanced-filters" open={advancedFiltersActive || undefined}>
+                <summary className="inline-flex min-h-8 cursor-pointer list-none items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50">
+                  More filters &amp; views{advancedFiltersActive ? " · on" : ""} <span aria-hidden className="group-open:rotate-180">▾</span>
+                </summary>
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <select
+                    value={productTypeFilter}
+                    onChange={(e) => setProductTypeFilter(e.target.value as ProductTypeFilter)}
+                    className="h-8 rounded-lg border border-slate-300 bg-white px-2 text-xs text-slate-700"
+                    data-testid="portal-category-select"
+                  >
+                    <option value="all">All Categories</option>
+                    <option value="sofas">Sofas &amp; Sectionals</option>
+                    <option value="chairs">Chairs &amp; Loungers</option>
+                    <option value="tables">Tables</option>
+                    <option value="ottomans">Ottomans</option>
+                    <option value="swings">Swings &amp; Daybeds</option>
+                    <option value="misc">Umbrellas, Heaters &amp; More</option>
+                  </select>
+                  <select
+                    value={readinessFilter}
+                    onChange={(e) => {
+                      const key = e.target.value as ReadinessFilter;
+                      setReadinessFilter(key);
+                      if (key === "spot_check") setStatusFilter("spot_check");
+                      else if (key === "approved") setStatusFilter("approved");
+                      else setStatusFilter("all");
+                      if (key === "archived") void loadArchivedProducts();
+                    }}
+                    className="h-8 rounded-lg border border-slate-300 bg-white px-2 text-xs text-slate-700"
+                    data-testid="portal-readiness-select"
+                  >
+                    <option value="none">All Statuses</option>
+                    <option value="approved">Certified &amp; Complete</option>
+                    <option value="spot_check">Needs Attention</option>
+                    <option value="open_qc">Open QC Notes</option>
+                    <option value="missing_dims">Missing Build/Crate Dims</option>
+                    <option value="needs_price">Mia Approved · Needs Price</option>
+                    <option value="unlinked_sku">Mia Approved · Unlinked SKU</option>
+                    <option value="missing_media">Legacy Media Only</option>
+                    <option value="archived">Archived</option>
+                  </select>
+                  {/* Segmented All SKUs | Website Families */}
+                  <div className="inline-flex rounded-lg border border-slate-300 bg-white p-0.5">
+                    <button
+                      type="button"
+                      data-testid="tab3-view-all"
+                      onClick={() => setTab3View("all")}
+                      className={`rounded-md px-3 py-1 text-[10px] font-semibold transition-colors ${
+                        tab3View !== "families"
+                          ? "bg-slate-900 text-white"
+                          : "text-slate-700 hover:text-slate-900"
+                      }`}
+                    >
+                      Compact View · All SKUs
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="tab3-view-families"
+                      onClick={() => setTab3View("families")}
+                      className={`rounded-md px-3 py-1 text-[10px] font-semibold transition-colors ${
+                        tab3View === "families"
+                          ? "bg-slate-900 text-white"
+                          : "text-slate-700 hover:text-slate-900"
+                      }`}
+                    >
+                      Studio View · Website Families
+                    </button>
+                  </div>
+                  {!showOffWebsiteCatalog ? (
+                    <div
+                      className="inline-flex flex-wrap items-center gap-1"
+                      data-testid="storefront-commerce-badge-legend"
+                    >
+                      {(Object.keys(STOREFRONT_COMMERCE_BADGE_LABELS) as StorefrontCommerceBadge[]).map(
+                        (key) => (
+                          <span
+                            key={key}
+                            data-testid={`storefront-commerce-badge-count-${key}`}
+                            className={`rounded-full border px-2 py-0.5 text-[9px] font-bold tracking-wide ${COMMERCE_BADGE_CLASS[key]}`}
+                          >
+                            {STOREFRONT_COMMERCE_BADGE_LABELS[key]} · {commerceBadgeCounts[key]}
+                          </span>
+                        ),
+                      )}
+                    </div>
+                  ) : null}
                 </div>
-              ) : null}
+              </details>
               <div className="flex-1" />
               <button
                 type="button"
@@ -2913,6 +3203,8 @@ export default function EcommerceCertificationPortal({
               </div>
             ) : tab3View === "families" ? (
               <WebsiteFamilyCards
+                studioMode
+                studioMeta={studioMetaFor}
                 loading={listingsLoading && listings.length === 0}
                 rows={productRows.map((row) => ({
                   id: row.id,
@@ -3807,6 +4099,13 @@ export default function EcommerceCertificationPortal({
                     data-testid="stack-health-seed-arizona-gaap-btn"
                     disabled={gaapSeedBusy}
                     onClick={async () => {
+                      if (
+                        !confirmLiveAction(
+                          "Seed Live Arizona QBO GAAP CoA",
+                          "Adds the Arizona GAAP chart of accounts to the live QuickBooks company (additive only).",
+                        )
+                      )
+                        return;
                       setGaapSeedBusy(true);
                       setGaapSeedNote(null);
                       const res = await seedArizonaGaapLedgerAction(embedToken);
@@ -3837,6 +4136,216 @@ export default function EcommerceCertificationPortal({
 
         {workspace === "sync" && tab === "sync" ? (
           <div className="mt-6 space-y-6" data-testid="portal-panel-sync">
+            {/* Phase 8: safe, read-only tools first. */}
+            <section
+              className="rounded-2xl border border-emerald-200 bg-white p-4 shadow-xs"
+              data-testid="sync-safe-actions"
+              aria-label="Safe tools"
+            >
+              <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-emerald-800">Safe tools · read, download &amp; preview</p>
+              <p className="mt-0.5 text-xs text-slate-600">Nothing here changes the live store or the books.</p>
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <a
+                  href={
+                    partnerToken
+                      ? `/api/partner/primeview-handoff/shipping-plugin?token=${encodeURIComponent(partnerToken)}`
+                      : embedToken
+                        ? `/api/partner/primeview-handoff/shipping-plugin?embedToken=${encodeURIComponent(embedToken)}`
+                        : "/api/partner/primeview-handoff/shipping-plugin"
+                  }
+                  data-testid="sync-safe-download-plugin"
+                  className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+                >
+                  <Download className="h-3.5 w-3.5" aria-hidden />
+                  {`Download ccpatio-hub-shipping.zip (v${HUB_SHIPPING_PLUGIN_VERSION})`}
+                </a>
+                <button
+                  type="button"
+                  data-testid="sync-safe-pull-copy"
+                  onClick={() => setHarvestDiffOpen(true)}
+                  className="inline-flex min-h-9 items-center rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+                >
+                  Pull Copy, Photos &amp; 3D (preview first)
+                </button>
+                <button
+                  type="button"
+                  data-testid="sync-safe-test-woo"
+                  onClick={async () => {
+                    const result = await runWooProbe();
+                    onToast(result.ok ? `Connected to ${result.host}` : result.reason);
+                  }}
+                  className="inline-flex min-h-9 items-center rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+                >
+                  Test Woo Connection
+                </button>
+                <a
+                  href={downloadUrls?.csv ?? "#"}
+                  data-testid="sync-safe-download-csv"
+                  className="inline-flex min-h-9 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+                >
+                  <Download className="h-3.5 w-3.5" aria-hidden />
+                  Catalog CSV
+                </a>
+                <a
+                  href={downloadUrls?.productsJson ?? "#"}
+                  data-testid="sync-safe-download-json"
+                  className="inline-flex min-h-9 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+                >
+                  <Download className="h-3.5 w-3.5" aria-hidden />
+                  Products JSON
+                </a>
+              </div>
+            </section>
+
+            {/* Phase 8: live mutations live apart, collapsed, each behind an explicit confirm. */}
+            <LiveProductionActionsZone>
+                <ActionGuideTooltip
+                  stepBadge="Step 4"
+                  what="Pushes all 32 certified Sunbrella, Ultraleather, Dekton, and Powder Coat swatches + physical repeat scales to WooCommerce."
+                  when="After Store Readiness Audit passes and whenever finish swatches or repeat scales change."
+                  expected="Updates WooCommerce ACF swatch metadata across certified products without touching Brizy/Astra design."
+                >
+                  <button
+                    type="button"
+                    data-testid="push-swatches-staging"
+                    disabled={stagingBusy !== null}
+                    onClick={() => {
+                      if (
+                        !confirmLiveAction(
+                          "Push 32 Swatches & Scales to WooCommerce",
+                          "Opens the push check for all 32 certified finishes and their repeat scales on the connected store.",
+                        )
+                      )
+                        return;
+                      const activeHost =
+                        wooConnConfig?.host ||
+                        (wooProbe.state === "ok" ? wooProbe.host : null);
+                      const env = classifyWooTargetEnvironment(activeHost);
+                      setPushDestination(env === "Unknown" ? "Staging" : env);
+                      setPushTypedConfirmation("");
+                      setPushPreflight({ kind: "swatches_scales" });
+                      setPushPreflightSummary(
+                        buildMutationPreflightSummary({
+                          kind: "staging_push",
+                          affectedCount: ECOMMERCE_32_FINISH_COUNT,
+                          sampleIds: ECOMMERCE_32_FINISHES.slice(0, 8).map(
+                            (f) => f.sku,
+                          ),
+                          activeHost,
+                          destinations: [
+                            "WooCommerce · 32 certified finishes / swatch scales",
+                          ],
+                        }),
+                      );
+                    }}
+                    className="rounded-xl border border-amber-300 bg-amber-50 border border-amber-300 px-3 py-1.5 text-xs font-semibold text-amber-950 disabled:opacity-50"
+                  >
+                    {stagingBusy === "swatches_scales" ? (
+                      <Loader2 className="mr-1 inline h-3.5 w-3.5 animate-spin" />
+                    ) : null}
+                    Push 32 Swatches &amp; Scales to WooCommerce
+                  </button>
+                </ActionGuideTooltip>
+                <ActionGuideTooltip
+                  stepBadge="Step 4"
+                  what="Pushes all Mia-approved aluminum Variable & Simple products, prices, variations, and build dimensions to WooCommerce in safe chunks."
+                  when="After Step 3 Auto-Configure succeeds and you are ready to update the live WooCommerce catalog."
+                  expected="Creates or updates certified WooCommerce products/variations and shows the synced family count."
+                >
+                  <button
+                    type="button"
+                    data-testid="push-catalog-staging"
+                    disabled={stagingBusy !== null}
+                    onClick={() => {
+                      if (
+                        !confirmLiveAction(
+                          "Push Certified Catalog to WooCommerce",
+                          "Opens the push check for every Mia-approved product in the current website group on the connected store.",
+                        )
+                      )
+                        return;
+                      const activeHost =
+                        wooConnConfig?.host ||
+                        (wooProbe.state === "ok" ? wooProbe.host : null);
+                      const env = classifyWooTargetEnvironment(activeHost);
+                      const pushScope = pushPhaseScopeFor(launchPhaseScope);
+                      const certified = filterByLaunchPhaseScope(
+                        listings
+                          .filter((l) => l.miaApproved)
+                          .map((l) => ({
+                            ...l,
+                            launchPhase: l.launchPhase ?? "later",
+                          })),
+                        pushScope,
+                      );
+                      setPushDestination(env === "Unknown" ? "Staging" : env);
+                      setPushTypedConfirmation("");
+                      setPushPreflight({ kind: "certified_catalog" });
+                      setPushPreflightSummary(
+                        buildMutationPreflightSummary({
+                          kind: "certified_catalog_push",
+                          affectedCount: certified.length || approvedShown,
+                          sampleIds: certified
+                            .map((l) => l.globalSku)
+                            .filter(Boolean)
+                            .slice(0, 8),
+                          activeHost,
+                          destinations: [
+                            pushScope === "phase1_only"
+                              ? "WooCommerce · Mia-approved Phase 1 Launch"
+                              : "WooCommerce · Mia-approved certified catalog",
+                          ],
+                        }),
+                      );
+                    }}
+                    className="rounded-xl border border-amber-300 bg-amber-50 border border-amber-300 px-3 py-1.5 text-xs font-semibold text-amber-950 disabled:opacity-50"
+                  >
+                    {stagingBusy === "certified_catalog" ? (
+                      <Loader2 className="mr-1 inline h-3.5 w-3.5 animate-spin" />
+                    ) : null}
+                    Push Certified Catalog to WooCommerce
+                  </button>
+                </ActionGuideTooltip>
+              {!isPartnerLinkSession ? (
+                <>
+                      <button
+                        type="button"
+                        data-testid="seed-arizona-gaap-btn"
+                        disabled={gaapSeedBusy}
+                        onClick={async () => {
+                          if (
+                            !confirmLiveAction(
+                              "Seed Live Arizona QBO GAAP CoA",
+                              "Adds the Arizona GAAP chart of accounts to the live QuickBooks company (additive only).",
+                            )
+                          )
+                            return;
+                          setGaapSeedBusy(true);
+                          setGaapSeedNote(null);
+                          const res = await seedArizonaGaapLedgerAction(embedToken);
+                          setGaapSeedBusy(false);
+                          if (!res.ok) {
+                            setGaapSeedNote(res.error);
+                            onToast(res.error);
+                            return;
+                          }
+                          const note = `Seeded ${res.companyName} (${res.realmId}) · created ${res.createdAccountKeys.length} accounts`;
+                          setGaapSeedNote(note);
+                          onToast(note);
+                        }}
+                        className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                      >
+                        {gaapSeedBusy ? "Seeding Arizona GAAP…" : "Seed Live Arizona QBO GAAP CoA"}
+                      </button>
+                      {gaapSeedNote ? (
+                        <span className="text-xs text-slate-600" data-testid="gaap-seed-note">
+                          {gaapSeedNote}
+                        </span>
+                      ) : null}
+                </>
+              ) : null}
+            </LiveProductionActionsZone>
+
             <div
               className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3"
               data-testid="sync-system-tools-banner"
@@ -3958,14 +4467,33 @@ export default function EcommerceCertificationPortal({
                   </label>
                   <label className="block text-[11px] font-semibold uppercase tracking-wide text-slate-700">
                     Extra Allowed Individual Emails (comma-separated)
-                    <input
-                      type="text"
-                      value={emailsInput}
-                      onChange={(e) => setEmailsInput(e.target.value)}
-                      data-testid="partner-allowed-emails-input"
-                      placeholder="john@example.com"
-                      className={`mt-1 block w-full rounded-lg px-2.5 py-1.5 font-mono text-xs ${FINISH_INPUT}`}
-                    />
+                    {/* Phase 8 (O-6): individual addresses stay out of the page until someone opens the editor. */}
+                    {allowedEmailsEditing ? (
+                      <input
+                        type="text"
+                        value={emailsInput}
+                        onChange={(e) => setEmailsInput(e.target.value)}
+                        data-testid="partner-allowed-emails-input"
+                        placeholder="name at partner domain, comma-separated"
+                        autoFocus
+                        className={`mt-1 block w-full rounded-lg px-2.5 py-1.5 font-mono text-xs ${FINISH_INPUT}`}
+                      />
+                    ) : (
+                      <button
+                        type="button"
+                        data-testid="partner-allowed-emails-reveal"
+                        onClick={() => setAllowedEmailsEditing(true)}
+                        className="mt-1 flex w-full items-center justify-between rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-left text-xs font-normal normal-case tracking-normal text-slate-800 hover:bg-slate-50"
+                      >
+                        <span>
+                          {(() => {
+                            const n = emailsInput.split(/[,\s]+/).filter(Boolean).length;
+                            return n === 0 ? "No individual emails" : `${n} individual email${n === 1 ? "" : "s"} on the list`;
+                          })()}
+                        </span>
+                        <span className="font-semibold text-slate-900">Show &amp; edit</span>
+                      </button>
+                    )}
                   </label>
                 </div>
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
@@ -4962,35 +5490,6 @@ export default function EcommerceCertificationPortal({
                     </button>
                   </ActionGuideTooltip>
                 </div>
-                <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
-                  <button
-                    type="button"
-                    data-testid="seed-arizona-gaap-btn"
-                    disabled={gaapSeedBusy}
-                    onClick={async () => {
-                      setGaapSeedBusy(true);
-                      setGaapSeedNote(null);
-                      const res = await seedArizonaGaapLedgerAction(embedToken);
-                      setGaapSeedBusy(false);
-                      if (!res.ok) {
-                        setGaapSeedNote(res.error);
-                        onToast(res.error);
-                        return;
-                      }
-                      const note = `Seeded ${res.companyName} (${res.realmId}) · created ${res.createdAccountKeys.length} accounts`;
-                      setGaapSeedNote(note);
-                      onToast(note);
-                    }}
-                    className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
-                  >
-                    {gaapSeedBusy ? "Seeding Arizona GAAP…" : "Seed Live Arizona QBO GAAP CoA"}
-                  </button>
-                  {gaapSeedNote ? (
-                    <span className="text-xs text-slate-600" data-testid="gaap-seed-note">
-                      {gaapSeedNote}
-                    </span>
-                  ) : null}
-                </div>
               </div>
             ) : null}
             <ShippingTaxjarConsole
@@ -5206,99 +5705,6 @@ export default function EcommerceCertificationPortal({
                   </button>
                 </ActionGuideTooltip>
                 <ActionGuideTooltip
-                  stepBadge="Step 4"
-                  what="Pushes all 32 certified Sunbrella, Ultraleather, Dekton, and Powder Coat swatches + physical repeat scales to WooCommerce."
-                  when="After Store Readiness Audit passes and whenever finish swatches or repeat scales change."
-                  expected="Updates WooCommerce ACF swatch metadata across certified products without touching Brizy/Astra design."
-                >
-                  <button
-                    type="button"
-                    data-testid="push-swatches-staging"
-                    disabled={stagingBusy !== null}
-                    onClick={() => {
-                      const activeHost =
-                        wooConnConfig?.host ||
-                        (wooProbe.state === "ok" ? wooProbe.host : null);
-                      const env = classifyWooTargetEnvironment(activeHost);
-                      setPushDestination(env === "Unknown" ? "Staging" : env);
-                      setPushTypedConfirmation("");
-                      setPushPreflight({ kind: "swatches_scales" });
-                      setPushPreflightSummary(
-                        buildMutationPreflightSummary({
-                          kind: "staging_push",
-                          affectedCount: ECOMMERCE_32_FINISH_COUNT,
-                          sampleIds: ECOMMERCE_32_FINISHES.slice(0, 8).map(
-                            (f) => f.sku,
-                          ),
-                          activeHost,
-                          destinations: [
-                            "WooCommerce · 32 certified finishes / swatch scales",
-                          ],
-                        }),
-                      );
-                    }}
-                    className="rounded-xl border border-amber-300 bg-amber-50 border border-amber-300 px-3 py-1.5 text-xs font-semibold text-amber-950 disabled:opacity-50"
-                  >
-                    {stagingBusy === "swatches_scales" ? (
-                      <Loader2 className="mr-1 inline h-3.5 w-3.5 animate-spin" />
-                    ) : null}
-                    Push 32 Swatches &amp; Scales to WooCommerce
-                  </button>
-                </ActionGuideTooltip>
-                <ActionGuideTooltip
-                  stepBadge="Step 4"
-                  what="Pushes all Mia-approved aluminum Variable & Simple products, prices, variations, and build dimensions to WooCommerce in safe chunks."
-                  when="After Step 3 Auto-Configure succeeds and you are ready to update the live WooCommerce catalog."
-                  expected="Creates or updates certified WooCommerce products/variations and shows the synced family count."
-                >
-                  <button
-                    type="button"
-                    data-testid="push-catalog-staging"
-                    disabled={stagingBusy !== null}
-                    onClick={() => {
-                      const activeHost =
-                        wooConnConfig?.host ||
-                        (wooProbe.state === "ok" ? wooProbe.host : null);
-                      const env = classifyWooTargetEnvironment(activeHost);
-                      const pushScope = pushPhaseScopeFor(launchPhaseScope);
-                      const certified = filterByLaunchPhaseScope(
-                        listings
-                          .filter((l) => l.miaApproved)
-                          .map((l) => ({
-                            ...l,
-                            launchPhase: l.launchPhase ?? "later",
-                          })),
-                        pushScope,
-                      );
-                      setPushDestination(env === "Unknown" ? "Staging" : env);
-                      setPushTypedConfirmation("");
-                      setPushPreflight({ kind: "certified_catalog" });
-                      setPushPreflightSummary(
-                        buildMutationPreflightSummary({
-                          kind: "certified_catalog_push",
-                          affectedCount: certified.length || approvedShown,
-                          sampleIds: certified
-                            .map((l) => l.globalSku)
-                            .filter(Boolean)
-                            .slice(0, 8),
-                          activeHost,
-                          destinations: [
-                            pushScope === "phase1_only"
-                              ? "WooCommerce · Mia-approved Phase 1 Launch"
-                              : "WooCommerce · Mia-approved certified catalog",
-                          ],
-                        }),
-                      );
-                    }}
-                    className="rounded-xl border border-amber-300 bg-amber-50 border border-amber-300 px-3 py-1.5 text-xs font-semibold text-amber-950 disabled:opacity-50"
-                  >
-                    {stagingBusy === "certified_catalog" ? (
-                      <Loader2 className="mr-1 inline h-3.5 w-3.5 animate-spin" />
-                    ) : null}
-                    Push Certified Catalog to WooCommerce
-                  </button>
-                </ActionGuideTooltip>
-                <ActionGuideTooltip
                   what="Builds and displays the exact JSON payload Hub would send to WooCommerce for the selected SKU without writing anything."
                   when="When inspecting attributes, prices, or 3D meta fields for a specific product before pushing."
                   expected="Renders the full read-only Woo REST JSON payload preview below."
@@ -5483,6 +5889,43 @@ export default function EcommerceCertificationPortal({
         onClose={() => setLeadTimeStudioOpen(false)}
         embedToken={embedToken}
         onToast={onToast}
+        catalog={leadTimeCatalog}
+      />
+      <HubInteractiveTourModal
+        open={tourOpen}
+        onClose={() => setTourOpen(false)}
+        stats={tourStats}
+        onTakeMeThere={(destination: TourDestination) => {
+          switch (destination) {
+            case "explorer":
+              goWorkspaceTab("catalog", "products");
+              break;
+            case "photo-studio":
+              goWorkspaceTab("studio3d", "intake");
+              break;
+            case "storefront-preview":
+              goWorkspaceTab("catalog", "layout_preview");
+              break;
+            case "lead-time-studio":
+              setLeadTimeStudioOpen(true);
+              break;
+            case "mia-certification":
+              goWorkspaceTab("catalog", "products");
+              setExplorerLens("ready_to_certify");
+              break;
+            case "search-feeds":
+              goWorkspaceTab("sync", "sync");
+              break;
+            case "phone-app":
+              // Partners are always refused on /m (403), so do not send them there.
+              if (isPartnerLinkSession) {
+                onToast("The phone app is for CC Patio staff only.");
+                break;
+              }
+              if (typeof window !== "undefined") window.open("/m", "_blank", "noopener");
+              break;
+          }
+        }}
       />
       {!isPartnerLinkSession ? (
         <ActivityUndoDrawer

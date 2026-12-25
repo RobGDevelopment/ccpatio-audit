@@ -378,3 +378,25 @@ body {
   }
 }
 
+
+/* Phase 8 — System Pulse breathing live dot (calm; off for reduced motion). */
+@keyframes hub-breathe {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.55;
+  }
+  50% {
+    transform: scale(2.1);
+    opacity: 0;
+  }
+}
+.hub-breathe {
+  animation: hub-breathe 2.8s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .hub-breathe {
+    animation: none;
+    opacity: 0.35;
+  }
+}

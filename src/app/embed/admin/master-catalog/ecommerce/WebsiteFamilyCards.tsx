@@ -11,6 +11,11 @@ import {
 } from "@/server/ecommerce/website-families";
 import { miaApprovedReadinessFlags } from "@/server/ecommerce/mia-resolution";
 import { CatalogFamilyCardsSkeleton } from "../CatalogFirstPaintSkeleton";
+import {
+  familyChecksWaiting,
+  type ReadinessDots,
+  type StudioCardMeta,
+} from "@/lib/catalog/cascading-explorer";
 import SentinelCenterCard, {
   type FamilyCommentView,
   type SentinelIssueView,
@@ -47,7 +52,45 @@ type Props = {
     body: string;
   }) => Promise<void>;
   onSentinelResolveNote?: (commentId: string) => Promise<void>;
+  /**
+   * Phase 8 Studio View: photo-first cards with progressive disclosure. A closed card shows the
+   * hero photo, net sizes, starting MSRP, a 4-dot readiness meter, the Build & Ship pill and a
+   * calm "N checks waiting" pill; opening it reveals the Sentinel checks, variation selects,
+   * family actions and the size rows (all existing hooks unchanged).
+   */
+  studioMode?: boolean;
+  studioMeta?: (card: WebsiteFamilyCard) => StudioCardMeta | null;
 };
+
+const DOT_LABELS: Array<[keyof ReadinessDots, string]> = [
+  ["photo", "Photo"],
+  ["netSizes", "Net Sizes"],
+  ["copyAndPrice", "Copy & Price"],
+  ["miaCertified", "Mia Certified"],
+];
+
+function ReadinessDotsMeter({ dots, testId }: { dots: ReadinessDots; testId: string }) {
+  const done = DOT_LABELS.filter(([k]) => dots[k]).length;
+  return (
+    <span
+      className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2 py-0.5"
+      data-testid={testId}
+      data-score={done}
+      title={DOT_LABELS.map(([k, l]) => `${l}: ${dots[k] ? "done" : "to do"}`).join(" · ")}
+      aria-label={`Readiness ${done} of 4: ${DOT_LABELS.map(([k, l]) => `${l} ${dots[k] ? "done" : "to do"}`).join(", ")}`}
+    >
+      {DOT_LABELS.map(([k, l]) => (
+        <span
+          key={k}
+          aria-hidden
+          className={`h-2 w-2 rounded-full ${dots[k] ? "bg-emerald-500" : "border border-slate-300 bg-slate-100"}`}
+          title={l}
+        />
+      ))}
+      <span className="ml-0.5 text-[10px] font-semibold text-slate-700">{done}/4</span>
+    </span>
+  );
+}
 
 const SELECT_CLASS =
   "ml-1 h-8 rounded border border-slate-300 bg-white px-2 text-xs text-slate-900";
@@ -85,6 +128,8 @@ export default function WebsiteFamilyCards({
   onSentinelFix,
   onSentinelAddNote,
   onSentinelResolveNote,
+  studioMode = false,
+  studioMeta,
 }: Props) {
   const cards = useMemo(() => buildWebsiteFamilyCards(rows), [rows]);
   const [openKeys, setOpenKeys] = useState<Record<string, boolean>>({});
@@ -139,26 +184,61 @@ export default function WebsiteFamilyCards({
         const handedOk = assertHandednessSafety(card);
         const isSyncing = syncingFamilyKey === card.familyKey;
         const isAdding = addingVariantFamilyKey === card.familyKey;
+        const meta = studioMode ? studioMeta?.(card) ?? null : null;
+        const wooProductId = resolveWooProductId?.(card) ?? null;
+        const checksWaiting = studioMode
+          ? familyChecksWaiting({
+              issues: sentinelIssues,
+              comments: sentinelComments,
+              childSkus: card.children.map((c) => c.globalSku),
+              wooProductId,
+            })
+          : 0;
+        // Studio View: noisy controls (Sentinel chips, variation selects, family actions) only
+        // appear once the card is opened. Classic view always shows them.
+        const showDetail = !studioMode || open;
+        const toggleOpen = () =>
+          setOpenKeys((prev) => ({
+            ...prev,
+            [card.familyKey]: !open,
+          }));
         return (
           <section
             key={card.familyKey}
-            className="overflow-hidden rounded-2xl border border-slate-200 bg-white"
+            className={`overflow-hidden rounded-2xl border bg-white ${
+              studioMode && open ? "border-slate-400 shadow-md ring-1 ring-slate-300" : "border-slate-200"
+            }`}
             data-testid={`${testIdPrefix}-card-${key}`}
             data-handedness-safe={handedOk ? "true" : "false"}
             data-axis-mode={mode}
+            data-studio-open={studioMode ? (open ? "true" : "false") : undefined}
           >
             <header className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 bg-slate-50 px-4 py-3">
+              {studioMode ? (
+                <button
+                  type="button"
+                  onClick={toggleOpen}
+                  aria-label={`${open ? "Close" : "Open"} ${card.familyTitle}`}
+                  className="h-16 w-16 shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-white"
+                  data-testid={`${testIdPrefix}-hero-${key}`}
+                >
+                  {meta?.heroUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={meta.heroUrl} alt="" className="h-full w-full object-cover" loading="lazy" />
+                  ) : (
+                    <span className="flex h-full w-full items-center justify-center bg-[repeating-linear-gradient(45deg,#f8fafc,#f8fafc_6px,#eef2f6_6px,#eef2f6_12px)] text-[9px] font-semibold uppercase tracking-wide text-slate-500">
+                      No photo
+                    </span>
+                  )}
+                </button>
+              ) : null}
               <div className="min-w-0 flex-1">
                 <button
                   type="button"
                   className="flex items-center gap-2 text-left"
                   data-testid={`${testIdPrefix}-toggle-${key}`}
-                  onClick={() =>
-                    setOpenKeys((prev) => ({
-                      ...prev,
-                      [card.familyKey]: !open,
-                    }))
-                  }
+                  aria-expanded={open}
+                  onClick={toggleOpen}
                 >
                   {open ? (
                     <ChevronDown className="h-4 w-4 text-slate-900" />
@@ -179,6 +259,36 @@ export default function WebsiteFamilyCards({
                   {card.variationSummary} · {card.childCount} SKU
                   {card.childCount === 1 ? "" : "s"} · {card.readinessLabel}
                 </p>
+                {studioMode && meta ? (
+                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5 pl-6" data-testid={`${testIdPrefix}-studio-${key}`}>
+                    <span className="text-[11px] text-slate-800" data-testid={`${testIdPrefix}-net-${key}`}>
+                      {meta.netDims ? `Net ${meta.netDims}` : "Net sizes to add"}
+                    </span>
+                    <span className="text-[11px] font-semibold text-slate-900" data-testid={`${testIdPrefix}-from-${key}`}>
+                      {meta.startingMsrp ? `From ${meta.startingMsrp}` : "Price to add"}
+                    </span>
+                    <ReadinessDotsMeter dots={meta.dots} testId={`${testIdPrefix}-dots-${key}`} />
+                    {meta.shipPill ? (
+                      <span
+                        className="rounded-full border border-sky-200 bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-sky-900"
+                        data-testid={`${testIdPrefix}-ship-${key}`}
+                      >
+                        Build &amp; Ship · {meta.shipPill}
+                      </span>
+                    ) : null}
+                    {!open && checksWaiting > 0 ? (
+                      <button
+                        type="button"
+                        onClick={toggleOpen}
+                        className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-900 hover:bg-amber-100"
+                        data-testid={`${testIdPrefix}-checks-${key}`}
+                      >
+                        {checksWaiting} check{checksWaiting === 1 ? "" : "s"} waiting
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
+                {showDetail ? (
                 <div className="mt-2 flex flex-wrap items-center gap-2 pl-6">
                   {mode === "simple" && card.specLabel ? (
                     <span
@@ -233,12 +343,15 @@ export default function WebsiteFamilyCards({
                     </label>
                   ) : null}
                 </div>
+                ) : null}
               </div>
+              {showDetail ? (
+              <>
               <SentinelCenterCard
                 familyKey={card.familyKey}
                 familyTitle={card.familyTitle}
                 childSkus={card.children.map((c) => c.globalSku)}
-                wooProductId={resolveWooProductId?.(card) ?? null}
+                wooProductId={wooProductId}
                 childCount={card.childCount}
                 issues={sentinelIssues}
                 comments={sentinelComments}
@@ -283,6 +396,8 @@ export default function WebsiteFamilyCards({
                   </button>
                 ) : null}
               </div>
+              </>
+              ) : null}
             </header>
             {open ? (
               <div className="overflow-x-auto">
