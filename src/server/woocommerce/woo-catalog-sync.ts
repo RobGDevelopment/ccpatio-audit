@@ -55,6 +55,7 @@ import {
   type ParentWooPublishGateResult,
   type PublishGateListingRow,
 } from "@/server/ecommerce/woo-parent-publish-gate-pure";
+import type { WooLeadTimeMeta } from "@/server/ecommerce/lead-time-rules-pure";
 import {
   isChaiseFamilyForHeadrest,
   normalizeWapfGroupPayload,
@@ -323,6 +324,12 @@ export type HubParentInput = {
   dektonSwatchesJson?: string | null;
   /** Optional Storefront Add-Ons JSON (`_ccpatio_addons_json`). */
   storefrontAddonsJson?: string | null;
+  /**
+   * Phase 7: resolved Build & Ship lead time (Lead-Time Studio rule or origin default) →
+   * `_ccpatio_lead_time_label`, `_ccpatio_min_handling_days`, `_ccpatio_max_handling_days`,
+   * `_ccpatio_origin_kind`. Omitted when null (live Woo values are preserved).
+   */
+  leadTimeMeta?: WooLeadTimeMeta | null;
   /**
    * PR #20 anti-bulldozer Hub overrides. Blank/null → omit (preserve live Woo).
    * Populated → write `_ccpatio_disclaimer_html` / `_ccpatio_install_pdf_url` /
@@ -956,6 +963,13 @@ export function buildSurgicalWooPayload(
     key: "_ccpatio_commerce_mode",
     value: parent.commerceMode === "showroom_inquiry" ? "showroom_inquiry" : "ecommerce",
   });
+  // Phase 7: Build & Ship lead time for the storefront PDP badge (plugin v1.8.23).
+  if (parent.leadTimeMeta) {
+    meta_data.push({ key: "_ccpatio_lead_time_label", value: parent.leadTimeMeta._ccpatio_lead_time_label });
+    meta_data.push({ key: "_ccpatio_min_handling_days", value: parent.leadTimeMeta._ccpatio_min_handling_days });
+    meta_data.push({ key: "_ccpatio_max_handling_days", value: parent.leadTimeMeta._ccpatio_max_handling_days });
+    meta_data.push({ key: "_ccpatio_origin_kind", value: parent.leadTimeMeta._ccpatio_origin_kind });
+  }
   // A string (including "" / "[]") is Hub-owned: empty assigned_addons stamps a
   // CLEAR ("[]") and never re-injects the canonical ADD-PRO-COV matrix. Only
   // null/undefined (Hub has no opinion) omits the key.

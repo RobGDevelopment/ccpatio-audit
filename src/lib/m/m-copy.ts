@@ -25,6 +25,9 @@ export const BANNED_STAFF_UI_JARGON = [
   "SHA256",
 ] as const;
 
+/** Phase 7 strict live gate: plain-English reason a holding / showroom product is held back. */
+const FEEDS_NOT_LIVE_YET = "Not live on website yet — awaiting completed data, Mia approval, and website push";
+
 export const M_COPY = {
   storageBadge: "HUB",
   publishPracticeMode: "Website Sync: Practice Mode",
@@ -434,7 +437,9 @@ export const M_COPY = {
   feedsAttributionRowsSuffix: "contacts logged",
   feedsAttributionUnavailable: "First-touch tracking is not available right now.",
   feedsHeldBackWhy: "Why products are held back",
-  feedsReasonNotOnline: "Showroom quote only, not sold online yet",
+  feedsReasonNotOnline: FEEDS_NOT_LIVE_YET,
+  /** Phase 7: holding / showroom items stay out of every public feed until they go live. */
+  feedsReasonNotLiveYet: FEEDS_NOT_LIVE_YET,
   feedsReasonOpenReview: "Waiting on an open catalog review item",
   feedsReasonNoImage: "No public photo",
   feedsReasonNoPrice: "No price",

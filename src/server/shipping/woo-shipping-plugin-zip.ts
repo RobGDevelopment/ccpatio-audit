@@ -22,14 +22,14 @@ const BASIS_JS_PATH = `${PLUGIN_SLUG}/assets/basis/basis_transcoder.js`;
 const BASIS_WASM_PATH = `${PLUGIN_SLUG}/assets/basis/basis_transcoder.wasm`;
 
 /** Identifiable storefront plugin version — bump whenever checkout rate policy or Track A storefront contracts change. */
-/** WordPress plugin Version header — v1.8.22 strip-proof w3d-viewer token split, v1.8.21 W3D native handshake + prio-33 survival, v1.8.20 strip-proof guard + photo-mode lock + SSR Starting-at callout, v1.8.19 storefront polish (Cast Ash + Tenjam swatch coverage, multi-pillow/accent sync, geometric lazy-boot camera zoom/near-plane clamp, WAPF hover suppression, Tabletop pill, Precise Fawn 23" repeat, zero-footprint mobile bridge), v1.8.18 storefront rescue, v1.8.17 seamless fabrics + CORS + AccessiBe pin, v1.8.16 UX polish + v1.8.14 Hub32 + v1.8.13 air-gap. */
-export const HUB_SHIPPING_PLUGIN_VERSION: string = "1.8.22";
+/** WordPress plugin Version header — v1.8.23 single-apply 3D texture guard + Hub JSON-LD bridge + llms.txt proxy + Build & Ship lead-time badge, v1.8.22 strip-proof w3d-viewer token split, v1.8.21 W3D native handshake + prio-33 survival, v1.8.20 strip-proof guard + photo-mode lock + SSR Starting-at callout, v1.8.19 storefront polish (Cast Ash + Tenjam swatch coverage, multi-pillow/accent sync, geometric lazy-boot camera zoom/near-plane clamp, WAPF hover suppression, Tabletop pill, Precise Fawn 23" repeat, zero-footprint mobile bridge), v1.8.18 storefront rescue, v1.8.17 seamless fabrics + CORS + AccessiBe pin, v1.8.16 UX polish + v1.8.14 Hub32 + v1.8.13 air-gap. */
+export const HUB_SHIPPING_PLUGIN_VERSION: string = "1.8.23";
 /** Alias kept for operator notes / Downloads zip labeling. */
 export const HUB_SHIPPING_PLUGIN_PACKAGE_LABEL = HUB_SHIPPING_PLUGIN_VERSION;
 /** Build stamp baked into PHP header so staging can prove the new ZIP is installed. */
 export const HUB_SHIPPING_PLUGIN_BUILD: string = "airgap-a2-ux-polish";
 /** Cache-bust stamp for enqueued JS/WASM URLs (WP Engine / CF / Nitro / Safari). */
-export const HUB_SHIPPING_ASSET_VER: string = "1.8.22-ux";
+export const HUB_SHIPPING_ASSET_VER: string = "1.8.23-ux";
 
 function loadShippingAsset(fileName: string): Buffer {
   const abs = join(process.cwd(), "src", "server", "shipping", "assets", fileName);
@@ -231,7 +231,7 @@ export const CCPATIO_HUB_SHIPPING_PHP = `<?php
 /**
  * Plugin Name: CC Patio Hub Shipping
  * Description: Hub freight quotes (POST /api/shipping/quote) + WooCommerce → CC Patio Hub Sync (1-Click Pull) + local 1-Click Auto-Configure Store + APF canonical SKU guard + native Storefront Add-Ons cart pricing.
- * Version: 1.8.22
+ * Version: 1.8.23
  * Author: CC Patio
  * Requires at least: 5.8
  * Requires PHP: 7.4
@@ -245,8 +245,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 define( 'CCPATIO_HUB_SHIPPING_FILE', __FILE__ );
-define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.22' );
-define( 'CCPATIO_HUB_SHIPPING_ASSET_VER', '1.8.22-ux' );
+define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.23' );
+define( 'CCPATIO_HUB_SHIPPING_ASSET_VER', '1.8.23-ux' );
 define( 'CCPATIO_HUB_SHIPPING_BUILD', 'airgap-a2-ux-polish' );
 /** Hard air-gap: never boot Hub GLB v2 / enqueue viewer on www.ccpatio.com storefront. */
 define( 'CCPATIO_3D_V2_STOREFRONT_ENABLED', false );
@@ -351,7 +351,7 @@ function ccpatio_hub_echo_build_meta_once() {
                 return;
         }
         $printed = true;
-        echo '<meta name="x-ccpatio-hub-build" content="1.8.22-airgap-a2-ux-polish" />' . "\\n";
+        echo '<meta name="x-ccpatio-hub-build" content="1.8.23-airgap-a2-ux-polish" />' . "\\n";
 }
 
 function ccpatio_hub_zero_trust_build_meta() {
@@ -1014,6 +1014,10 @@ function ccpatio_hub_sync_render_page() {
                 }
                 update_option( 'ccpatio_hub_sync_settings', $opts );
                 update_option( 'ccpatio_allow_canary_publish', ! empty( $_POST['ccpatio_allow_canary_publish'] ) ? '1' : '0' );
+                // v1.8.23 owner switches (default OFF): Hub JSON-LD in wp_head and the llms.txt proxy. Autoloaded
+                // (Stage 4 QC): the proxy reads its switch on every front-end request, so it must not cost a query.
+                update_option( 'ccpatio_hub_jsonld_live', ! empty( $_POST['ccpatio_hub_jsonld_live'] ) ? '1' : '0' );
+                update_option( 'ccpatio_hub_llms_proxy', ! empty( $_POST['ccpatio_hub_llms_proxy'] ) ? '1' : '0' );
                 if ( isset( $_POST['ccpatio_hub_w3d_native_mode'] ) ) {
                         $mode_in = sanitize_text_field( wp_unslash( $_POST['ccpatio_hub_w3d_native_mode'] ) );
                         if ( in_array( $mode_in, array( 'live', 'log', 'off' ), true ) ) {
@@ -1087,6 +1091,24 @@ function ccpatio_hub_sync_render_page() {
                                         </td>
                                 </tr>
                                 <tr>
+                                        <th><label for="ccpatio_hub_jsonld_live"><?php echo esc_html__( 'Hub Product Structured Data (JSON-LD)', 'ccpatio-hub-shipping' ); ?></label></th>
+                                        <td>
+                                                <label>
+                                                        <input name="ccpatio_hub_jsonld_live" id="ccpatio_hub_jsonld_live" type="checkbox" value="1" <?php checked( '1', (string) get_option( 'ccpatio_hub_jsonld_live', '0' ) ); ?> />
+                                                        <?php echo esc_html__( 'Print the Hub product JSON-LD on product pages and hide duplicate WooCommerce / SASWP / Rank Math Product markup (default OFF).', 'ccpatio-hub-shipping' ); ?>
+                                                </label>
+                                        </td>
+                                </tr>
+                                <tr>
+                                        <th><label for="ccpatio_hub_llms_proxy"><?php echo esc_html__( 'Serve /llms.txt from the Hub', 'ccpatio-hub-shipping' ); ?></label></th>
+                                        <td>
+                                                <label>
+                                                        <input name="ccpatio_hub_llms_proxy" id="ccpatio_hub_llms_proxy" type="checkbox" value="1" <?php checked( '1', (string) get_option( 'ccpatio_hub_llms_proxy', '0' ) ); ?> />
+                                                        <?php echo esc_html__( 'Answer /llms.txt and /llms-full.txt with the Hub feed (1 hour cache, Hub robots header kept). Default OFF.', 'ccpatio-hub-shipping' ); ?>
+                                                </label>
+                                        </td>
+                                </tr>
+                                <tr>
                                         <th><label for="enable_dynamic_size_subheader"><?php echo esc_html__( 'Dynamic Selected-Size Subheader (Under Product Title)', 'ccpatio-hub-shipping' ); ?></label></th>
                                         <td>
                                                 <label>
@@ -1141,7 +1163,7 @@ function ccpatio_hub_sync_render_page() {
                 if (btn) {
                         btn.addEventListener('click', function () {
                                 btn.disabled = true;
-                                log.textContent = 'Pulling feed from Hub (paginated v1.8.22)…\\n';
+                                log.textContent = 'Pulling feed from Hub (paginated v1.8.23)…\\n';
                                 var phase = 'finishes';
                                 var offset = 0;
                                 var limit = 6;
@@ -3029,6 +3051,11 @@ function ccpatio_hub_pull_sync_ajax() {
                         $product->update_meta_data( '_ccpatio_subheader_text', $subheader );
                 } else {
                         $product->update_meta_data( '_ccpatio_subheader_text', '' );
+                }
+
+                // v1.8.23: Hub Build & Ship lead time for the PDP badge (older Hubs send none → untouched).
+                if ( function_exists( 'ccpatio_hub_apply_lead_time_meta' ) ) {
+                        ccpatio_hub_apply_lead_time_meta( $product, $family );
                 }
 
                 // v1.7.8 (R3 P2-1): Pull-Sync WAF fallback meta parity for Materials & Care, Warranty & SEO.
@@ -9073,7 +9100,7 @@ function ccpatio_hub_v1816_ux_polish() {
         }
         $mob_trap_guard = ( defined( 'CCPATIO_LEGACY_MOBILE_3D_BRIDGE_ENABLED' ) && CCPATIO_LEGACY_MOBILE_3D_BRIDGE_ENABLED ) ? '' : 'if(!isV2Engine())return;';
         echo '<script id="ccpatio-v1816-ux-polish"${CCPATIO_INLINE_NO_OPTIMIZE_ATTRS}>(function(){'
-                . 'var WV="w3d"+"-vi"+"ewer";if(window.__ccpatioUxPolish)return;window.__ccpatioUxPolish="1.8.22-airgap-a2-ux-polish";'
+                . 'var WV="w3d"+"-vi"+"ewer";if(window.__ccpatioUxPolish)return;window.__ccpatioUxPolish="1.8.23-airgap-a2-ux-polish";'
                 . 'var PID=' . (string) $pid . ';'
                 . $w3d_meta_js
                 . 'function ready(fn){if(document.readyState!=="loading")fn();else document.addEventListener("DOMContentLoaded",fn);}'
@@ -9165,7 +9192,7 @@ function ccpatio_hub_v1816_ux_polish_native() {
         }
         // Split tag open via concat so the v1819 opening-tag lock stays byte-stable.
         echo '<' . 'script id="ccpatio-v1816-ux-polish"${CCPATIO_INLINE_NO_OPTIMIZE_ATTRS}>(function(){'
-                . 'if(window.__ccpatioUxPolish)return;window.__ccpatioUxPolish="1.8.22-airgap-a2-ux-polish";'
+                . 'if(window.__ccpatioUxPolish)return;window.__ccpatioUxPolish="1.8.23-airgap-a2-ux-polish";'
                 . 'var PID=' . (string) $pid . ';'
                 . 'function ready(fn){if(document.readyState!=="loading")fn();else document.addEventListener("DOMContentLoaded",fn);}'
                 . 'function qsa(s,r){return Array.prototype.slice.call((r||document).querySelectorAll(s));}'
@@ -9184,6 +9211,271 @@ function ccpatio_hub_v1816_ux_polish_native() {
                 . '})();</' . 'script>' . "\\n";
 }
 
+/* -------------------------------------------------------------------------- */
+/* v1.8.23 — single-apply 3D texture guard, Hub JSON-LD bridge, llms.txt       */
+/* proxy, and Build & Ship lead-time badge. Every switch defaults OFF except   */
+/* the texture guard (pure client dedupe) and the badge (renders only when    */
+/* Pull & Sync stored a lead-time label).                                      */
+/* -------------------------------------------------------------------------- */
+
+/** v1.8.23: Hub base URL from saved settings (never a request parameter). */
+function ccpatio_hub_v1823_hub_base() {
+        $opts = wp_parse_args( get_option( 'ccpatio_hub_sync_settings', array() ), ccpatio_hub_sync_defaults() );
+        $hub  = isset( $opts['hub_url'] ) ? esc_url_raw( (string) $opts['hub_url'] ) : '';
+        if ( '' === $hub || 0 !== strpos( $hub, 'https://' ) ) {
+                $hub = 'https://hub.ccpatio.com';
+        }
+        return untrailingslashit( $hub );
+}
+
+/** v1.8.23: true when an owner switch option is ON ('1'). Defaults OFF. */
+function ccpatio_hub_v1823_switch_on( $option ) {
+        return '1' === (string) get_option( $option, '0' );
+}
+
+/**
+ * v1.8.23: W3D apply-texture guard. The theme pendingTextures flush plus Hub swatch guards can call
+ * W3DViewer.applySwatchTexture / applyTexture up to 4x per swatch pick (pointerdown, mousedown,
+ * click, change). Wrapped exactly once (function marker __ccApplyTexGuard, a per-host marker
+ * __ccApplyTexGuardOn_<name> so a later third-party re-wrap is never wrapped again, and window flag
+ * __ccApplyTexGuardV1823): an identical (viewer, slot, textureUrl) inside the same animation frame
+ * applies once and returns the first result; a different texture on the same slot always applies
+ * (latest wins). Emitted on BOTH native and legacy paths; ccpatio_hub_legacy_w3d_swatch_guard()
+ * is unchanged and still owns the legacy path at wp_footer/33.
+ */
+add_action( 'wp_footer', function(){ ccpatio_hub_try_action( 'ccpatio_hub_w3d_apply_texture_guard' ); }, 34 );
+function ccpatio_hub_w3d_apply_texture_guard() {
+        if ( ! function_exists( 'is_product' ) || ! is_product() ) {
+                return;
+        }
+        echo '<script id="ccpatio-w3d-apply-texture-guard"${CCPATIO_INLINE_NO_OPTIMIZE_ATTRS}>(function(){'
+                . 'if(window.__ccApplyTexGuardV1823)return;window.__ccApplyTexGuardV1823="1.8.23";'
+                . 'var WV="w3d"+"-vi"+"ewer";'
+                . 'var raf=window.requestAnimationFrame?window.requestAnimationFrame.bind(window):function(f){return setTimeout(f,16);};'
+                . 'var frameKeys={},frameArmed=false,ids=(typeof WeakMap==="function")?new WeakMap():null,seq=0;'
+                . 'function oid(o){if(!o||(typeof o!=="object"&&typeof o!=="function"))return String(o);if(!ids)return "o";var v=ids.get(o);if(!v){seq+=1;v="o"+seq;ids.set(o,v);}return v;}'
+                . 'function arm(){if(frameArmed)return;frameArmed=true;raf(function(){frameKeys={};frameArmed=false;});}'
+                . 'function wrap(host,name,keyFn){try{var fn=host&&host[name];var mk="__ccApplyTexGuardOn_"+name;if(typeof fn!=="function"||fn.__ccApplyTexGuard||host[mk])return false;'
+                . 'var guarded=function(){var k=null;try{k=name+"|"+oid(this)+"|"+keyFn.apply(null,arguments);}catch(eK){k=null;}'
+                . 'if(k!==null){arm();if(Object.prototype.hasOwnProperty.call(frameKeys,k))return frameKeys[k];}'
+                . 'var r=fn.apply(this,arguments);if(k!==null)frameKeys[k]=r;return r;};'
+                . 'guarded.__ccApplyTexGuard=true;guarded.__ccApplyTexGuardOriginal=fn;host[name]=guarded;'
+                . 'try{Object.defineProperty(host,mk,{value:true,configurable:true});}catch(eD){host[mk]=true;}return true;}catch(eW){return false;}}'
+                . 'function install(){var W=window.W3DViewer;if(!W)return false;'
+                . 'wrap(W,"applySwatchTexture",function(viewer,url,slot){return oid(viewer)+"|"+String(slot==null?"":slot)+"|"+String(url||"");});'
+                . 'wrap(W,"applyTexture",function(target,url,mapProp){return oid(target)+"|"+String(mapProp||"map")+"|"+String(url||"");});'
+                . 'if(W.prototype){wrap(W.prototype,"applySwatchTexture",function(url,slot){return "p|"+String(slot==null?"":slot)+"|"+String(url||"");});'
+                . 'wrap(W.prototype,"applyTexture",function(material,url,mapProp){return oid(material)+"|"+String(mapProp||"map")+"|"+String(url||"");});}'
+                . 'return true;}'
+                . 'var tries=0;var iv=setInterval(function(){tries+=1;install();if(tries>=40)clearInterval(iv);},250);install();'
+                . 'document.addEventListener(WV+"-ready",install,true);document.addEventListener("w3d-model-loaded",install,true);window.addEventListener("load",install);'
+                . '})();</script>' . "\\n";
+}
+
+/**
+ * v1.8.23: Hub JSON-LD bridge behind ccpatio_hub_jsonld_live (default OFF). Fetches
+ * /api/feeds/jsonld/{product_id} from the Hub (2.5s timeout, 1h transient, 5 min negative cache),
+ * validates it is a JSON object with @context/@graph, re-encodes with wp_json_encode
+ * (JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_SLASHES) and prints one block in wp_head.
+ * Fail-silent: any error prints nothing and leaves the store's existing markup alone. When it
+ * prints, duplicate Product blocks from WooCommerce, SASWP and Rank Math are suppressed.
+ */
+function ccpatio_hub_v1823_product_jsonld( $product_id ) {
+        $product_id = absint( $product_id );
+        if ( $product_id <= 0 ) {
+                return '';
+        }
+        $key    = 'ccpatio_hub_jsonld_' . $product_id;
+        $cached = get_transient( $key );
+        if ( is_array( $cached ) && isset( $cached['json'] ) && is_string( $cached['json'] ) ) {
+                return $cached['json'];
+        }
+        $res = wp_remote_get(
+                ccpatio_hub_v1823_hub_base() . '/api/feeds/jsonld/' . $product_id,
+                array(
+                        'timeout'     => 2.5,
+                        'redirection' => 1,
+                        'headers'     => array( 'Accept' => 'application/ld+json' ),
+                )
+        );
+        $json = '';
+        if ( ! is_wp_error( $res ) && 200 === (int) wp_remote_retrieve_response_code( $res ) ) {
+                $body = (string) wp_remote_retrieve_body( $res );
+                if ( '' !== $body && strlen( $body ) <= 262144 ) {
+                        $data = json_decode( $body, true );
+                        if ( is_array( $data ) && ( isset( $data['@context'] ) || isset( $data['@graph'] ) ) ) {
+                                $encoded = wp_json_encode( $data, JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_SLASHES );
+                                if ( is_string( $encoded ) && '' !== $encoded ) {
+                                        $json = $encoded;
+                                }
+                        }
+                }
+        }
+        set_transient( $key, array( 'json' => $json ), '' === $json ? 5 * MINUTE_IN_SECONDS : HOUR_IN_SECONDS );
+        return $json;
+}
+
+/** v1.8.23: drop Product entities from a schema array (SASWP / Rank Math filters). */
+function ccpatio_hub_v1823_strip_product_schema( $data ) {
+        if ( ! is_array( $data ) ) {
+                return $data;
+        }
+        foreach ( $data as $k => $v ) {
+                if ( ! is_array( $v ) ) {
+                        continue;
+                }
+                $type = isset( $v['@type'] ) ? $v['@type'] : '';
+                $types = is_array( $type ) ? $type : array( $type );
+                if ( in_array( 'Product', $types, true ) || in_array( 'ProductGroup', $types, true ) ) {
+                        unset( $data[ $k ] );
+                }
+        }
+        return $data;
+}
+
+add_action( 'template_redirect', function(){ ccpatio_hub_try_action( 'ccpatio_hub_v1823_jsonld_prepare' ); }, 5 );
+function ccpatio_hub_v1823_jsonld_prepare() {
+        if ( ! ccpatio_hub_v1823_switch_on( 'ccpatio_hub_jsonld_live' ) ) {
+                return;
+        }
+        if ( ! function_exists( 'is_product' ) || ! is_product() ) {
+                return;
+        }
+        $pid  = function_exists( 'get_queried_object_id' ) ? (int) get_queried_object_id() : 0;
+        $json = ccpatio_hub_v1823_product_jsonld( $pid );
+        if ( '' === $json ) {
+                return;
+        }
+        $GLOBALS['ccpatio_hub_v1823_jsonld'] = $json;
+        // WooCommerce default Product markup: an array without @type is never output.
+        add_filter( 'woocommerce_structured_data_product', '__return_empty_array', 99 );
+        if ( defined( 'SASWP_VERSION' ) || function_exists( 'saswp_schema_output' ) ) {
+                add_filter( 'saswp_modify_schema_output', 'ccpatio_hub_v1823_strip_product_schema', 99 );
+        }
+        if ( defined( 'RANK_MATH_VERSION' ) || class_exists( 'RankMath' ) ) {
+                add_filter( 'rank_math/json_ld', 'ccpatio_hub_v1823_strip_product_schema', 99 );
+        }
+}
+
+add_action( 'wp_head', function(){ ccpatio_hub_try_action( 'ccpatio_hub_v1823_jsonld_emit' ); }, 30 );
+function ccpatio_hub_v1823_jsonld_emit() {
+        if ( empty( $GLOBALS['ccpatio_hub_v1823_jsonld'] ) || ! is_string( $GLOBALS['ccpatio_hub_v1823_jsonld'] ) ) {
+                return;
+        }
+        echo '<script type="application/ld+json" id="ccpatio-hub-jsonld">' . $GLOBALS['ccpatio_hub_v1823_jsonld'] . '</script>' . "\\n";
+}
+
+/**
+ * v1.8.23: /llms.txt and /llms-full.txt proxy behind ccpatio_hub_llms_proxy (default OFF).
+ * Serves the Hub feed as text/markdown; charset=utf-8 with a 1h transient and forwards the Hub
+ * X-Robots-Tag (so ALL_EO_MODE=log stays noindex). Fail-silent: on any error WordPress handles
+ * the request normally.
+ */
+add_action( 'parse_request', function(){ ccpatio_hub_try_action( 'ccpatio_hub_v1823_llms_proxy' ); }, 0 );
+function ccpatio_hub_v1823_llms_proxy() {
+        if ( ! ccpatio_hub_v1823_switch_on( 'ccpatio_hub_llms_proxy' ) ) {
+                return;
+        }
+        $uri  = isset( $_SERVER['REQUEST_URI'] ) ? (string) wp_unslash( $_SERVER['REQUEST_URI'] ) : '';
+        $path = (string) wp_parse_url( $uri, PHP_URL_PATH );
+        $base = (string) wp_parse_url( home_url( '/' ), PHP_URL_PATH );
+        if ( '' !== $base && '/' !== $base && 0 === strpos( $path, rtrim( $base, '/' ) ) ) {
+                $path = substr( $path, strlen( rtrim( $base, '/' ) ) );
+        }
+        $feeds = array(
+                '/llms.txt'      => 'llms.txt',
+                '/llms-full.txt' => 'llms-full.txt',
+        );
+        if ( ! isset( $feeds[ $path ] ) ) {
+                return;
+        }
+        $feed   = $feeds[ $path ];
+        $key    = 'ccpatio_hub_llms_' . md5( $feed );
+        $cached = get_transient( $key );
+        if ( ! is_array( $cached ) || ! isset( $cached['body'] ) ) {
+                $res = wp_remote_get(
+                        ccpatio_hub_v1823_hub_base() . '/api/feeds/' . $feed,
+                        array(
+                                'timeout'     => 2.5,
+                                'redirection' => 1,
+                                'headers'     => array( 'Accept' => 'text/plain, text/markdown' ),
+                        )
+                );
+                if ( is_wp_error( $res ) || 200 !== (int) wp_remote_retrieve_response_code( $res ) ) {
+                        return;
+                }
+                $body = (string) wp_remote_retrieve_body( $res );
+                if ( '' === trim( $body ) || strlen( $body ) > 2097152 ) {
+                        return;
+                }
+                $robots = (string) wp_remote_retrieve_header( $res, 'x-robots-tag' );
+                $robots = preg_replace( '/[^A-Za-z0-9 ,:_-]/', '', $robots );
+                $cached = array( 'body' => $body, 'robots' => $robots );
+                set_transient( $key, $cached, HOUR_IN_SECONDS );
+        }
+        if ( ! headers_sent() ) {
+                status_header( 200 );
+                header( 'Content-Type: text/markdown; charset=utf-8' );
+                header( 'X-Content-Type-Options: nosniff' );
+                if ( ! empty( $cached['robots'] ) ) {
+                        header( 'X-Robots-Tag: ' . $cached['robots'] );
+                }
+                header( 'Cache-Control: public, max-age=3600' );
+        }
+        echo $cached['body']; // phpcs:ignore WordPress.Security.EscapeOutput -- text/markdown body, nosniff.
+        exit;
+}
+
+/**
+ * v1.8.23: persist the Hub Build & Ship lead time during Pull & Sync. Older Hubs that send no
+ * label leave the stored values untouched; out-of-range days are ignored.
+ */
+function ccpatio_hub_apply_lead_time_meta( $product, $row ) {
+        if ( ! is_object( $product ) || ! method_exists( $product, 'update_meta_data' ) || ! is_array( $row ) ) {
+                return;
+        }
+        if ( ! isset( $row['_ccpatio_lead_time_label'] ) || ! is_string( $row['_ccpatio_lead_time_label'] ) ) {
+                return;
+        }
+        $label  = sanitize_text_field( $row['_ccpatio_lead_time_label'] );
+        $min    = isset( $row['_ccpatio_min_handling_days'] ) ? absint( $row['_ccpatio_min_handling_days'] ) : 0;
+        $max    = isset( $row['_ccpatio_max_handling_days'] ) ? absint( $row['_ccpatio_max_handling_days'] ) : 0;
+        $origin = isset( $row['_ccpatio_origin_kind'] ) ? sanitize_key( (string) $row['_ccpatio_origin_kind'] ) : '';
+        if ( $min < 1 || $min > 180 || $max < $min || $max > 180 ) {
+                return;
+        }
+        if ( ! in_array( $origin, array( 'in_house', 'third_party' ), true ) ) {
+                $origin = '';
+        }
+        $product->update_meta_data( '_ccpatio_lead_time_label', $label );
+        $product->update_meta_data( '_ccpatio_min_handling_days', (string) $min );
+        $product->update_meta_data( '_ccpatio_max_handling_days', (string) $max );
+        $product->update_meta_data( '_ccpatio_origin_kind', $origin );
+}
+
+/**
+ * v1.8.23: Build & Ship lead-time badge in the single-product summary (after price at 10, before
+ * add to cart at 30). Text is always esc_html; nothing renders without a stored label.
+ */
+add_action( 'woocommerce_single_product_summary', function(){ ccpatio_hub_try_action( 'ccpatio_hub_render_lead_time_badge' ); }, 25 );
+function ccpatio_hub_render_lead_time_badge() {
+        if ( ! function_exists( 'is_product' ) || ! is_product() ) {
+                return;
+        }
+        $product_id = get_the_ID();
+        if ( ! $product_id ) {
+                return;
+        }
+        $raw   = get_post_meta( (int) $product_id, '_ccpatio_lead_time_label', true );
+        $label = is_string( $raw ) ? trim( $raw ) : '';
+        if ( '' === $label ) {
+                return;
+        }
+        $min = absint( get_post_meta( (int) $product_id, '_ccpatio_min_handling_days', true ) );
+        $max = absint( get_post_meta( (int) $product_id, '_ccpatio_max_handling_days', true ) );
+        echo '<p class="ccpatio-hub-lead-time" data-min-days="' . esc_attr( (string) $min ) . '" data-max-days="' . esc_attr( (string) $max ) . '" style="margin:0.25rem 0 0.75rem;font-size:0.95em;">' . esc_html( $label ) . '</p>';
+}
+
 `;
 
 
@@ -9192,7 +9484,7 @@ Contributors: ccpatio
 Requires at least: 5.8
 Tested up to: 6.7
 Requires PHP: 7.4
-Stable tag: 1.8.22
+Stable tag: 1.8.23
 License: Proprietary
 
 Bridges WooCommerce checkout shipping to Hub Middleware (https://hub.ccpatio.com/api/shipping/quote),
@@ -9200,6 +9492,8 @@ provides WooCommerce → CC Patio Hub Sync (1-Click Pull & Sync), local 1-Click 
 native Optional Add-Ons dynamic cart pricing, Track A buyer-option contracts (singleton axis prune,
 exclusive upfront add-ons, conditional Dekton, interactive fabric color), and APF → canonical Katana
 SKU order-meta guard (_ccpatio_cushion_sku / _ccpatio_frame_sku / _ccpatio_tabletop_sku / _ccpatio_addons_selected_json).
+
+v1.8.23 (airgap-a2-ux-polish): Single-apply 3D texture guard — W3DViewer.applySwatchTexture / applyTexture wrapped once (marker __ccApplyTexGuard) so an identical viewer + slot + texture inside one animation frame applies once (latest texture always wins), on native and legacy paths; Hub JSON-LD bridge in wp_head behind ccpatio_hub_jsonld_live (default OFF; 2.5s timeout, 1h cache, fail-silent, JSON_HEX_TAG|JSON_HEX_AMP re-encode, duplicate WooCommerce / SASWP / Rank Math Product markup suppressed when it prints); /llms.txt + /llms-full.txt proxy behind ccpatio_hub_llms_proxy (default OFF; text/markdown, 1h cache, Hub X-Robots-Tag forwarded); Pull & Sync stores the Hub Build & Ship lead time (_ccpatio_lead_time_label / _ccpatio_min_handling_days / _ccpatio_max_handling_days / _ccpatio_origin_kind) and the product summary shows an esc_html ccpatio-hub-lead-time badge. Shipping quote, add-on cart pricing and the 32 finish swatches are unchanged.
 
 v1.8.22 (airgap-a2-ux-polish): Strip-proof w3d-viewer token split — JS builds every viewer class/id/event via var WV="w3d"+"-vi"+"ewer"; CSS uses hyphen hex-escapes (.w3d\\2d viewer) so PrimeView whole-document filters cannot strip Hub inline <script>/<style>; zoomImg suppression on 3D gallery states; keeps v1.8.21 native handshake / HMAC overlay / tombstones / molded White.
 
@@ -9243,11 +9537,11 @@ v1.8.2 (TJM fabric guard + E-Commerce fabric lock): FIN-TJM-*/3P-* never render 
 
 v1.8.1 (flea fly-through remediation): Hub draftPostIds twins are drafted and their SKUs released as DRAFT-DUP-<id>-<sku> BEFORE bind so the canonical post claims its SKU (WOOSAH-TWIN); overwrite_legacy_media only replaces the gallery with a non-empty Hub gallery and otherwise keeps the existing gallery minus the hero; required swatch validation ignores hidden inputs; showroom_inquiry PDPs never show "out of stock"; WAPF Options / Grand total re-sync after WAPF re-renders.
 
-Build: airgap-a2-ux-polish (v1.8.22) — strip-proof w3d-viewer token split + zoomImg suppress + storefront rescue (Elementor-safe accordions + stale-copy filter + Hub Optional Add-Ons live + accent pillow 3D + camera clamp + _w3d_* self-heal + content-addressed fabrics) + CORS guard + AccessiBe mobile pin + UX polish suite (footer-path fix + dual-gallery + View in 3D pill) + hard v2 air-gap + Legacy-W3D Hub-32 Swatch Guard + legacy .obj default + $25 'edit'-context purchasable floor + fail-closed commerce guard + multi-pass cart pricing + HPOS/Blocks FeaturesUtil + ≤16s quote timeout + Pull commerce-mode ringfence.
+Build: airgap-a2-ux-polish (v1.8.23) — single-apply 3D texture guard + Hub JSON-LD bridge + llms.txt proxy + lead-time badge + strip-proof w3d-viewer token split + zoomImg suppress + storefront rescue (Elementor-safe accordions + stale-copy filter + Hub Optional Add-Ons live + accent pillow 3D + camera clamp + _w3d_* self-heal + content-addressed fabrics) + CORS guard + AccessiBe mobile pin + UX polish suite (footer-path fix + dual-gallery + View in 3D pill) + hard v2 air-gap + Legacy-W3D Hub-32 Swatch Guard + legacy .obj default + $25 'edit'-context purchasable floor + fail-closed commerce guard + multi-pass cart pricing + HPOS/Blocks FeaturesUtil + ≤16s quote timeout + Pull commerce-mode ringfence.
 
 == Setup ==
-1. Upload and activate this plugin (v1.8.22 / build airgap-a2-ux-polish) on your WooCommerce store.
-2. Confirm Plugins list shows Version 1.8.22 (and CC Patio Build: airgap-a2-ux-polish in the plugin header). Confirm view-source meta name="x-ccpatio-hub-build" content="1.8.22-airgap-a2-ux-polish".
+1. Upload and activate this plugin (v1.8.23 / build airgap-a2-ux-polish) on your WooCommerce store.
+2. Confirm Plugins list shows Version 1.8.23 (and CC Patio Build: airgap-a2-ux-polish in the plugin header). Confirm view-source meta name="x-ccpatio-hub-build" content="1.8.23-airgap-a2-ux-polish".
 3. Activation auto-sets lbs/in/calc_taxes and attaches CC Patio Hub Freight to the US zone when possible.
 4. Authenticated Hub downloads pre-bake Hub URL + shared secret (still editable under WP Admin → WooCommerce → CC Patio Hub Sync AND the shipping method instance settings).
 5. Click "1-Click Auto-Configure Store Settings, Webhooks, Shipping Zone & TaxJar Flags".
@@ -10048,5 +10342,31 @@ export function hubShippingPhpHasV184SimpleSwatchApfYield(
     yieldFn.includes("ccpatio_hub_product_matches_global_wapf_fabric_group") &&
     hideCss.includes(".wapf-field-container.wapf-field-checkboxes") &&
     !hideCss.includes('.wapf-field-container[data-label*="Add-on" i]')
+  );
+}
+
+/**
+ * v1.8.23 (Phase 7): single-apply 3D texture guard on both W3D paths, Hub JSON-LD bridge and
+ * llms.txt proxy behind default-OFF owner switches, and the esc_html Build & Ship lead-time badge
+ * fed by Pull & Sync meta. The v1.8.22 legacy guard and native polish paths stay intact.
+ */
+export function hubShippingPhpHasV1823AllEoBridge(php = CCPATIO_HUB_SHIPPING_PHP): boolean {
+  return (
+    php.includes("add_action( 'wp_footer', function(){ ccpatio_hub_try_action( 'ccpatio_hub_w3d_apply_texture_guard' ); }, 34 );") &&
+    php.includes('<script id="ccpatio-w3d-apply-texture-guard"') &&
+    php.includes("__ccApplyTexGuardV1823") &&
+    php.includes("guarded.__ccApplyTexGuard=true") &&
+    php.includes("function ccpatio_hub_legacy_w3d_swatch_guard()") &&
+    php.includes("get_option( 'ccpatio_hub_jsonld_live', '0' )") &&
+    php.includes("JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_SLASHES") &&
+    php.includes("'woocommerce_structured_data_product', '__return_empty_array'") &&
+    php.includes("'saswp_modify_schema_output'") &&
+    php.includes("'rank_math/json_ld'") &&
+    php.includes("get_option( 'ccpatio_hub_llms_proxy', '0' )") &&
+    php.includes("header( 'Content-Type: text/markdown; charset=utf-8' );") &&
+    php.includes("header( 'X-Robots-Tag: ' . $cached['robots'] );") &&
+    php.includes("ccpatio_hub_apply_lead_time_meta( $product, $family );") &&
+    php.includes('<p class="ccpatio-hub-lead-time"') &&
+    php.includes("esc_html( $label )")
   );
 }

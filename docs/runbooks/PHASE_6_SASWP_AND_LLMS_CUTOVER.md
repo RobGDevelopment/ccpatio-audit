@@ -15,14 +15,26 @@ No step needs a secret or an email address in this document.
   applied separately, after review. The staff Feeds card shows "Database upgrade
   pending" until then.
 
-## Deferred on purpose: the WordPress plugin
+## Phase 7 update: WordPress plugin v1.8.23
 
-The WordPress shipping plugin was **not edited** in this phase (live 3D viewer guard).
-That means:
+Phase 6 left the plugin untouched. Phase 7 ships **ccpatio-hub-shipping v1.8.23**, which adds
+two owner switches under WP Admin → WooCommerce → CC Patio Hub Sync. Both are **OFF** after
+upload, so installing the zip changes nothing until a switch is ticked.
 
-- The plugin `wp_head` JSON-LD hook and the `ccpatio_hub_jsonld_live` switch are **deferred**.
-- There is no root `/llms.txt` on the hub. Use the redirect rule below instead.
-- The plugin version is unchanged.
+| Switch | What it does when ON |
+| --- | --- |
+| Hub Product Structured Data (JSON-LD) (`ccpatio_hub_jsonld_live`) | Product pages print one Hub product JSON-LD block in the page head (fetched from `/api/feeds/jsonld/<woo-product-id>`, 2.5 second timeout, cached 1 hour). Duplicate Product markup from WooCommerce, SASWP and Rank Math is hidden on that page only when the Hub block prints. If the hub is slow or down, nothing prints and the old markup stays. |
+| Serve /llms.txt from the Hub (`ccpatio_hub_llms_proxy`) | The store answers `/llms.txt` and `/llms-full.txt` with the Hub feed (text/markdown, cached 1 hour) and passes on the hub robots header, so the feed stays `noindex` while `ALL_EO_MODE=log`. If the hub fails, WordPress answers as before. |
+
+v1.8.23 also:
+
+- Shows the Build & Ship lead time (for example "Built to order in 6–8 weeks") under the price on
+  product pages, after the next Pull & Sync. Partner-brand pieces show "Ships in 20 business days".
+- Applies each 3D swatch texture once per tap (no more 4x apply on one click). The live theme's own
+  pending-texture queue keeps working; the guard only drops exact repeats in the same frame.
+
+With the plugin switch available, Step 1 (SASWP) is still recommended so the page never depends on
+the suppression filter, and Step 2 can use the plugin switch instead of an edge redirect.
 
 ## Step 1. Avoid duplicate structured data (SASWP)
 
@@ -33,7 +45,8 @@ Google's Rich Results Test after the change.
 
 ## Step 2. Point `/llms.txt` at the hub feed
 
-On the storefront edge (Cloudflare) or in WordPress redirects, add:
+Preferred (v1.8.23): tick "Serve /llms.txt from the Hub" in the plugin settings. Otherwise, on the
+storefront edge (Cloudflare) or in WordPress redirects, add:
 
 | From (storefront) | To (hub) |
 | --- | --- |
@@ -52,13 +65,15 @@ diagnostics card on `/m/apps` for the ready and excluded counts first.
 
 ## Step 4. Go live
 
-1. Apply migration `0100` through the normal reviewed migration process.
+1. Apply migrations `0100` and `0101` (lead-time rules) through the normal reviewed migration process.
 2. Set `ALL_EO_MODE=live` in the hosting dashboard.
-3. Watch the "Google & AI search" inbox filter in the staff sentinel for 24 hours.
+3. Upload plugin v1.8.23, run Pull & Sync, then tick the JSON-LD and llms.txt switches.
+4. Watch the "Google & AI search" inbox filter in the staff sentinel for 24 hours.
 
 ## Rollback (about 5 minutes)
 
 1. Set `ALL_EO_MODE=log`. Feeds go back to `no-store` / `noindex` immediately.
+   Untick the two v1.8.23 plugin switches (the cached copies clear within 1 hour).
 2. Remove the two storefront redirects from Step 2.
 3. Pause the Merchant Center scheduled fetch.
 4. Re-enable the schema plugin blocks turned off in Step 1 if they were needed.

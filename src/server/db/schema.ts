@@ -23,6 +23,7 @@ import {
   smallint,
   text,
   timestamp,
+  unique,
   uniqueIndex,
   uuid,
   varchar,
@@ -3540,3 +3541,43 @@ export const hub_attribution_shadow_log = pgTable(
 
 export type HubAttributionShadowLogRow = typeof hub_attribution_shadow_log.$inferSelect;
 export type HubAttributionShadowLogInsert = typeof hub_attribution_shadow_log.$inferInsert;
+
+/**
+ * Phase 7 (0101): editable Build & Ship lead-time rules (Lead-Time Studio). One row per
+ * (scope_type, scope_key). Until 0101 is applied the Hub uses built-in defaults
+ * (`DEFAULT_LEAD_TIMES`) and refuses writes with `pending_migration`. RLS deny-all for the Data API.
+ */
+export const catalog_lead_time_rules = pgTable(
+  "catalog_lead_time_rules",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    scope_type: text("scope_type")
+      .$type<"origin_default" | "vendor" | "family_sku" | "global_sku">()
+      .notNull(),
+    scope_key: text("scope_key").notNull(),
+    min_business_days: integer("min_business_days").notNull(),
+    max_business_days: integer("max_business_days").notNull(),
+    customer_label: text("customer_label").notNull(),
+    sync_to_woo: boolean("sync_to_woo").notNull().default(true),
+    updated_by_email: text("updated_by_email"),
+    updated_at: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    unique("catalog_lead_time_rules_scope_uidx").on(table.scope_type, table.scope_key),
+    check(
+      "catalog_lead_time_rules_scope_type_check",
+      sql`${table.scope_type} in ('origin_default', 'vendor', 'family_sku', 'global_sku')`,
+    ),
+    check(
+      "catalog_lead_time_rules_min_business_days_check",
+      sql`${table.min_business_days} > 0 and ${table.min_business_days} <= 180`,
+    ),
+    check(
+      "catalog_lead_time_rules_max_business_days_check",
+      sql`${table.max_business_days} >= ${table.min_business_days} and ${table.max_business_days} <= 180`,
+    ),
+  ],
+).enableRLS();
+
+export type CatalogLeadTimeRuleRow = typeof catalog_lead_time_rules.$inferSelect;
+export type CatalogLeadTimeRuleInsert = typeof catalog_lead_time_rules.$inferInsert;

@@ -5,6 +5,7 @@ import dynamic from "next/dynamic";
 import {
   Activity,
   CheckCircle2,
+  Clock,
   Copy,
   Download,
   ImagePlus,
@@ -204,6 +205,7 @@ import {
 import NewStorefrontProductModal from "./NewStorefrontProductModal";
 import AddFamilyVariantModal from "./AddFamilyVariantModal";
 import { WooHarvestDiffModal } from "./WooHarvestDiffModal";
+import { LeadTimeStudioModal } from "./LeadTimeStudioModal";
 import type { WebsiteFamilyCard } from "@/server/ecommerce/website-families";
 import type { StackLayerPill } from "@/server/ecommerce/executive-stack-health";
 import { formatFinishRepeatScaleLabel } from "@/lib/finish-physical-scale";
@@ -924,6 +926,8 @@ export default function EcommerceCertificationPortal({
     }
   }
   const [activityDrawerOpen, setActivityDrawerOpen] = useState(false);
+  // Phase 7: Build & Ship Lead-Time Studio (partners open it read-only; saves answer 403).
+  const [leadTimeStudioOpen, setLeadTimeStudioOpen] = useState(false);
   const [intakeItems, setIntakeItems] = useState<FinishIntakeView[]>(() => initialIntake ?? []);
   const [intakeError, setIntakeError] = useState<string | null>(null);
   const [intakeLoading, setIntakeLoading] = useState(false);
@@ -1891,6 +1895,15 @@ export default function EcommerceCertificationPortal({
                 Activity Log &amp; Undo
               </button>
             ) : null}
+            <button
+              type="button"
+              data-testid="portal-lead-time-studio-btn"
+              onClick={() => setLeadTimeStudioOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 max-md:min-h-11 max-md:text-xs"
+            >
+              <Clock className="h-3.5 w-3.5" />
+              Build &amp; Ship Lead Times
+            </button>
           </div>
         </div>
 
@@ -5464,6 +5477,12 @@ export default function EcommerceCertificationPortal({
             onOpenProductEdit(hit, "freight");
           }
         }}
+      />
+      <LeadTimeStudioModal
+        open={leadTimeStudioOpen}
+        onClose={() => setLeadTimeStudioOpen(false)}
+        embedToken={embedToken}
+        onToast={onToast}
       />
       {!isPartnerLinkSession ? (
         <ActivityUndoDrawer

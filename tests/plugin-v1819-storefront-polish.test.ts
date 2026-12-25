@@ -1295,6 +1295,15 @@ const V1820_OPENING_TAGS = [
   UX_CSS_OPEN,
   UX_JS_OPEN,
 ] as const;
+/**
+ * v1.8.23 (Phase 7) appends exactly two tags after the frozen v1.8.20 set: the single-apply texture
+ * guard and the default-OFF Hub JSON-LD block. Nothing in the v1.8.20 set was added, removed or changed.
+ */
+const V1823_OPENING_TAGS = [
+  ...V1820_OPENING_TAGS,
+  `<script id="ccpatio-w3d-apply-texture-guard"${CCPATIO_INLINE_NO_OPTIMIZE_ATTRS}>`,
+  '<script type="application/ld+json" id="ccpatio-hub-jsonld">',
+] as const;
 const HUB_SIX_TAGS = [
   '<style id="ccpatio-hub-wapf-swatch-cover">',
   GUARD_OPEN,
@@ -1362,14 +1371,14 @@ function firstZipEntry(zip: Buffer): { name: string; data: Buffer } {
 }
 
 describe("v1.8.20 — guardrails (opening tags + surviving-tag contracts)", () => {
-  it("every <script>/<style> opening tag matches V1820 and none was added or removed", () => {
-    expect(openingTags(php)).toEqual([...V1820_OPENING_TAGS]);
+  it("every <script>/<style> opening tag matches V1820 (+ the two v1.8.23 tags) and none was added or removed", () => {
+    expect(openingTags(php)).toEqual([...V1823_OPENING_TAGS]);
     for (const tag of HUB_SIX_TAGS) expect(php.split(tag).length - 1, tag).toBe(1);
     // Negative control: the comparison sees a one-attribute change and an added tag.
     expect(openingTags(php.replace(GUARD_OPEN, `${GUARD_OPEN.slice(0, -1)} defer>`))).not.toEqual([
-      ...V1820_OPENING_TAGS,
+      ...V1823_OPENING_TAGS,
     ]);
-    expect(openingTags(`${php}<script>`)).not.toEqual([...V1820_OPENING_TAGS]);
+    expect(openingTags(`${php}<script>`)).not.toEqual([...V1823_OPENING_TAGS]);
   });
 
   it("#ccpatio-hub-wapf-swatch-cover CSS is byte-identical to rc1 (438 chars)", () => {

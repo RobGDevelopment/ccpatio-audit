@@ -1,7 +1,7 @@
 /**
  * POST /api/admin/w3d-swatches/sync
  *
- * Push Hub finishes to WordPress W3D swatches (ccpatio-hub-shipping v1.8.22+).
+ * Push Hub finishes to WordPress W3D swatches (ccpatio-hub-shipping v1.8.22+; current v1.8.23).
  * Requires a PIM session plus the launchpad `woohub` grant.
  *
  * Body (all optional):
