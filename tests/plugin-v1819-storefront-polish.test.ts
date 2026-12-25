@@ -1303,6 +1303,7 @@ const V1823_OPENING_TAGS = [
   ...V1820_OPENING_TAGS,
   `<script id="ccpatio-w3d-apply-texture-guard"${CCPATIO_INLINE_NO_OPTIMIZE_ATTRS}>`,
   '<script type="application/ld+json" id="ccpatio-hub-jsonld">',
+  `<script id="ccpatio-hub-lead-time-mount"${CCPATIO_INLINE_NO_OPTIMIZE_ATTRS}>`,
 ] as const;
 const HUB_SIX_TAGS = [
   '<style id="ccpatio-hub-wapf-swatch-cover">',
@@ -1371,7 +1372,7 @@ function firstZipEntry(zip: Buffer): { name: string; data: Buffer } {
 }
 
 describe("v1.8.20 — guardrails (opening tags + surviving-tag contracts)", () => {
-  it("every <script>/<style> opening tag matches V1820 (+ the two v1.8.23 tags) and none was added or removed", () => {
+  it("every <script>/<style> opening tag matches V1820 (+ the three v1.8.23 tags) and none was added or removed", () => {
     expect(openingTags(php)).toEqual([...V1823_OPENING_TAGS]);
     for (const tag of HUB_SIX_TAGS) expect(php.split(tag).length - 1, tag).toBe(1);
     // Negative control: the comparison sees a one-attribute change and an added tag.

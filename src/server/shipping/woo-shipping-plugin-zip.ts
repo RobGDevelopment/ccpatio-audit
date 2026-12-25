@@ -9370,9 +9370,17 @@ function ccpatio_hub_v1823_jsonld_emit() {
  * Serves the Hub feed as text/markdown; charset=utf-8 with a 1h transient and forwards the Hub
  * X-Robots-Tag (so ALL_EO_MODE=log stays noindex). Fail-silent: on any error WordPress handles
  * the request normally.
+ * Also hooked on init priority 0 so the Hub answers before Rank Math's own llms.txt handler
+ * (which runs on init); a static run-once guard keeps the parse_request pass from repeating it.
  */
 add_action( 'parse_request', function(){ ccpatio_hub_try_action( 'ccpatio_hub_v1823_llms_proxy' ); }, 0 );
+add_action( 'init', function(){ ccpatio_hub_try_action( 'ccpatio_hub_v1823_llms_proxy' ); }, 0 );
 function ccpatio_hub_v1823_llms_proxy() {
+        static $ccpatio_hub_llms_ran = false;
+        if ( $ccpatio_hub_llms_ran ) {
+                return;
+        }
+        $ccpatio_hub_llms_ran = true;
         if ( ! ccpatio_hub_v1823_switch_on( 'ccpatio_hub_llms_proxy' ) ) {
                 return;
         }
@@ -9474,6 +9482,53 @@ function ccpatio_hub_render_lead_time_badge() {
         $min = absint( get_post_meta( (int) $product_id, '_ccpatio_min_handling_days', true ) );
         $max = absint( get_post_meta( (int) $product_id, '_ccpatio_max_handling_days', true ) );
         echo '<p class="ccpatio-hub-lead-time" data-min-days="' . esc_attr( (string) $min ) . '" data-max-days="' . esc_attr( (string) $max ) . '" style="margin:0.25rem 0 0.75rem;font-size:0.95em;">' . esc_html( $label ) . '</p>';
+}
+
+/**
+ * v1.8.23: Elementor Pro PDP fallback for the lead-time badge. Elementor single-product templates
+ * never fire woocommerce_single_product_summary, so the footer prints the same esc_html badge
+ * hidden and #ccpatio-hub-lead-time-mount moves it directly after the first visible product price
+ * (.product-item__price, then .elementor-widget-woocommerce-product-price, then .summary .price;
+ * before form.cart as a last resort) and unhides it. Prices inside header, .elementor-location-header,
+ * .wapf-product-totals, .widget_shopping_cart or .elementor-menu-cart are never anchors. When the
+ * summary hook already printed a visible badge the hidden copy is removed; with no anchor the node
+ * stays hidden. Idempotent and fail-silent. Skipped for showroom_inquiry products.
+ */
+add_action( 'wp_footer', function(){ ccpatio_hub_try_action( 'ccpatio_hub_render_lead_time_badge_fallback' ); }, 40 );
+function ccpatio_hub_render_lead_time_badge_fallback() {
+        if ( ! function_exists( 'is_product' ) || ! is_product() ) {
+                return;
+        }
+        $product_id = function_exists( 'get_queried_object_id' ) ? (int) get_queried_object_id() : 0;
+        if ( $product_id <= 0 ) {
+                $product_id = (int) get_the_ID();
+        }
+        if ( $product_id <= 0 ) {
+                return;
+        }
+        if ( 'showroom_inquiry' === ccpatio_hub_product_commerce_mode( $product_id ) ) {
+                return;
+        }
+        $raw   = get_post_meta( $product_id, '_ccpatio_lead_time_label', true );
+        $label = is_string( $raw ) ? trim( $raw ) : '';
+        if ( '' === $label ) {
+                return;
+        }
+        $min = absint( get_post_meta( $product_id, '_ccpatio_min_handling_days', true ) );
+        $max = absint( get_post_meta( $product_id, '_ccpatio_max_handling_days', true ) );
+        echo '<p class="ccpatio-hub-lead-time" data-ccpatio-lead-time-fallback="1" hidden data-min-days="' . esc_attr( (string) $min ) . '" data-max-days="' . esc_attr( (string) $max ) . '" style="margin:0.25rem 0 0.75rem;font-size:0.95em;">' . esc_html( $label ) . '</p>' . "\\n";
+        echo '<script id="ccpatio-hub-lead-time-mount"${CCPATIO_INLINE_NO_OPTIMIZE_ATTRS}>(function(){'
+                . 'var EX="header,.elementor-location-header,.wapf-product-totals,.widget_shopping_cart,.elementor-menu-cart";'
+                . 'var SEL=[".product-item__price",".elementor-widget-woocommerce-product-price",".summary .price"];'
+                . 'function shown(el){try{return !!(el&&(el.offsetWidth||el.offsetHeight||el.getClientRects().length));}catch(eS){return false;}}'
+                . 'function usable(el){return !!(el&&el.parentNode&&!(el.closest&&el.closest(EX)));}'
+                . 'function anchor(){var i,j,list;for(i=0;i<SEL.length;i++){list=document.querySelectorAll(SEL[i]);for(j=0;j<list.length;j++){if(usable(list[j])&&shown(list[j]))return {el:list[j],after:true};}}'
+                . 'list=document.querySelectorAll("form.cart");for(j=0;j<list.length;j++){if(usable(list[j]))return {el:list[j],after:false};}return null;}'
+                . 'function run(){try{var fb=document.querySelector("p.ccpatio-hub-lead-time[data-ccpatio-lead-time-fallback]");if(!fb||fb.getAttribute("data-ccpatio-lead-time-mounted")==="1")return;'
+                . 'var all=document.querySelectorAll(".ccpatio-hub-lead-time"),k;for(k=0;k<all.length;k++){if(all[k]!==fb&&!all[k].hasAttribute("data-ccpatio-lead-time-fallback")&&shown(all[k])){if(fb.parentNode)fb.parentNode.removeChild(fb);return;}}'
+                . 'var a=anchor();if(!a)return;a.el.parentNode.insertBefore(fb,a.after?a.el.nextSibling:a.el);fb.hidden=false;fb.setAttribute("data-ccpatio-lead-time-mounted","1");}catch(eR){}}'
+                . 'run();if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",run);window.addEventListener("load",run);'
+                . '})();</script>' . "\\n";
 }
 
 `;
@@ -10367,6 +10422,11 @@ export function hubShippingPhpHasV1823AllEoBridge(php = CCPATIO_HUB_SHIPPING_PHP
     php.includes("header( 'X-Robots-Tag: ' . $cached['robots'] );") &&
     php.includes("ccpatio_hub_apply_lead_time_meta( $product, $family );") &&
     php.includes('<p class="ccpatio-hub-lead-time"') &&
+    php.includes("add_action( 'init', function(){ ccpatio_hub_try_action( 'ccpatio_hub_v1823_llms_proxy' ); }, 0 );") &&
+    php.includes("static $ccpatio_hub_llms_ran = false;") &&
+    php.includes("add_action( 'wp_footer', function(){ ccpatio_hub_try_action( 'ccpatio_hub_render_lead_time_badge_fallback' ); }, 40 );") &&
+    php.includes('<p class="ccpatio-hub-lead-time" data-ccpatio-lead-time-fallback="1" hidden') &&
+    php.includes('<script id="ccpatio-hub-lead-time-mount"') &&
     php.includes("esc_html( $label )")
   );
 }
