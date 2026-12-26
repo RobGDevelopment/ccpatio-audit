@@ -461,16 +461,30 @@ describe("Phase 8 · Sync & Health live actions zone and preserved hooks", () =>
 describe("Phase 8 · zero-touch vault and hygiene vs the Phase 7 seal", () => {
   const git = (args: string[]) => execFileSync("git", args, { cwd: ROOT, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
 
-  it("the WordPress plugin builder stays at v1.8.23 as sealed (only the additive Elementor badge + llms init fix)", () => {
-    // The v1.8.23 Elementor lead-time fallback and the llms init/0 hook were added after the seal,
-    // before upload. They are additive: no sealed line is removed or rewritten and the pins hold.
-    const diff = git(["diff", "--unified=0", PHASE7_SEAL, "--", "src/server/shipping/woo-shipping-plugin-zip.ts"]);
-    const removed = diff.split("\n").filter((l) => l.startsWith("-") && !l.startsWith("---"));
-    expect(removed).toEqual([]);
-    const added = diff.split("\n").filter((l) => l.startsWith("+") && !l.startsWith("+++"));
-    expect(added.some((l) => /1\.8\.2[4-9]/.test(l))).toBe(false);
-    expect(added.join("\n")).toContain("ccpatio_hub_render_lead_time_badge_fallback");
-    expect(added.join("\n")).toContain("add_action( 'init', function(){ ccpatio_hub_try_action( 'ccpatio_hub_v1823_llms_proxy' ); }, 0 );");
+  it("the WordPress plugin builder stays at v1.8.24 as sealed (v1.8.23 seal plus the W3D frame highlight clear)", () => {
+    // The v1.8.23 Elementor lead-time fallback and the llms init/0 hook were added after the Phase 7
+    // seal, before upload. v1.8.24 then changed only the version pins and the applySwatchTexture wrap
+    // (the guard no longer swallows the call that clears the frame highlight); everything else it
+    // added is additive. After the v1.8.24 seal no line is removed and the pins hold.
+    const FILE = "src/server/shipping/woo-shipping-plugin-zip.ts";
+    /** Plugin builder seal for v1.8.24 (W3D frame highlight clear). */
+    const V1824_SEAL = "c5ce233";
+    const lines = (diff: string, sign: "+" | "-") =>
+      diff.split("\n").filter((l) => l.startsWith(sign) && !l.startsWith(sign.repeat(3)));
+    const toSeal = git(["diff", "--unified=0", PHASE7_SEAL, V1824_SEAL, "--", FILE]);
+    const removedToSeal = lines(toSeal, "-");
+    expect(removedToSeal.length).toBeGreaterThan(0);
+    for (const l of removedToSeal) {
+      expect(/1\.8\.23|"applySwatchTexture"/.test(l), l).toBe(true);
+    }
+    const sinceSeal = git(["diff", "--unified=0", V1824_SEAL, "--", FILE]);
+    expect(lines(sinceSeal, "-")).toEqual([]);
+    expect(lines(sinceSeal, "+").some((l) => /1\.8\.(2[5-9]|[3-9]\d)/.test(l))).toBe(false);
+    const added = lines(git(["diff", "--unified=0", PHASE7_SEAL, "--", FILE]), "+").join("\n");
+    expect(added).toContain("ccpatio_hub_render_lead_time_badge_fallback");
+    expect(added).toContain("add_action( 'init', function(){ ccpatio_hub_try_action( 'ccpatio_hub_v1823_llms_proxy' ); }, 0 );");
+    expect(added).toContain("function ccpatio_hub_w3d_highlight_clear_js() {");
+    expect(added).toContain(" * W3D frame highlight invariant (applies to every W3D footer hook below, both modes):");
   });
 
   it("vault, proxy, anvil-config, orders, package files, schema and migrations are untouched", () => {
