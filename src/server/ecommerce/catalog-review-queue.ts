@@ -372,14 +372,29 @@ export function siteTruthFromHarvest(harvest: HarvestTruth | null): SiteTruth {
   return { items, seoMetaAvailable: false, generatedAt: harvest?.generatedAt ?? null };
 }
 
-/** Website-side values per SKU from the scheduled WooCommerce snapshot row. */
-export function siteTruthFromSnapshot(snapshot: WooSiteTruthSnapshotPayload | null): SiteTruth {
+/** Website-side values per SKU from the scheduled WooCommerce snapshot row, layered onto harvest truth. */
+export function siteTruthFromSnapshot(
+  snapshot: WooSiteTruthSnapshotPayload | null,
+  baseHarvest?: SiteTruth | null,
+): SiteTruth {
   const items = new Map<string, SiteReviewItem>();
+  if (baseHarvest) {
+    for (const [key, item] of baseHarvest.items) {
+      items.set(key, { ...item });
+    }
+  }
+  const snapshotSkus = new Map<string, boolean>();
   for (const row of snapshot?.items ?? []) {
     const key = typeof row?.sku === "string" ? row.sku.trim().toUpperCase() : "";
     if (!key) continue;
     const price = posNum(row.regular_price);
     const seoDesc = textOrNull(row.rank_math_description);
+    const seenInSnapshot = snapshotSkus.has(key);
+    if (!seenInSnapshot) {
+      snapshotSkus.set(key, Boolean(seoDesc));
+    } else if (seoDesc && !snapshotSkus.get(key)) {
+      snapshotSkus.set(key, true);
+    }
     const prev = items.get(key);
     if (!prev) {
       items.set(key, {
@@ -390,15 +405,19 @@ export function siteTruthFromSnapshot(snapshot: WooSiteTruthSnapshotPayload | nu
         bodyText: null,
         seoDescription: seoDesc,
       });
+    } else if (!seenInSnapshot) {
+      // Layer snapshot price & SEO description onto harvest truth while preserving dims & bodyText.
+      if (price != null) prev.price = price;
+      if (seoDesc != null) prev.seoDescription = seoDesc;
     } else {
       if (prev.price == null) prev.price = price;
       if (!prev.seoDescription && seoDesc) prev.seoDescription = seoDesc;
     }
   }
-  const total = items.size;
+  const total = snapshotSkus.size;
   let withDescription = 0;
-  for (const item of items.values()) {
-    if (textOrNull(item.seoDescription)) withDescription += 1;
+  for (const hasDesc of snapshotSkus.values()) {
+    if (hasDesc) withDescription += 1;
   }
   const seoMetaAvailable =
     total > 0 && withDescription / total >= SNAPSHOT_SEO_COVERAGE_THRESHOLD;
@@ -572,6 +591,50 @@ export function buildReviewQueue(input: {
             listingId: row.listingId,
             title,
             meta: { priceGap: Math.round(Math.abs(hubPrice - site.price) * 100) / 100, priceGapKind: kind },
+          }),
+        );
+      }
+    }
+
+    // (b2) website SEO meta descriptions (only when the scheduled snapshot has >=80% SEO coverage)
+    if (input.site.seoMetaAvailable) {
+      const siteSeo = textOrNull(site.seoDescription);
+      if (!siteSeo) {
+        const proposed = proposeSeoDescription(row);
+        cards.seo_woo_blank.push(
+          makeCard({
+            bucket: "seo_woo_blank",
+            globalSku: sku,
+            field: "seo_description",
+            before: null,
+            proposed,
+            liveValue: null,
+            operatorLocked: locked.has("seo_description"),
+            listingId: row.listingId,
+            title,
+            meta: {
+              proposedChars: proposed.length,
+              proposedEllipsis: isLegacyTruncatedSeoDescription(proposed),
+            },
+          }),
+        );
+      } else if (isLegacyTruncatedSeoDescription(siteSeo)) {
+        const proposed = proposeSeoDescription(row);
+        cards.seo_woo_ellipsis.push(
+          makeCard({
+            bucket: "seo_woo_ellipsis",
+            globalSku: sku,
+            field: "seo_description",
+            before: siteSeo,
+            proposed,
+            liveValue: siteSeo,
+            operatorLocked: locked.has("seo_description"),
+            listingId: row.listingId,
+            title,
+            meta: {
+              proposedChars: proposed.length,
+              proposedEllipsis: isLegacyTruncatedSeoDescription(proposed),
+            },
           }),
         );
       }
@@ -801,9 +864,10 @@ export async function loadReviewQueue(deps: ReviewQueueDeps = {}): Promise<Loade
       source === "snapshot" &&
       snapshot !== null &&
       isSiteTruthSnapshotFresh(snapshot.generatedAt, nowMs);
+    const harvestSite = siteTruthFromHarvest((deps.loadHarvest ?? loadCachedHarvestTruth)());
     const site = useSnapshot
-      ? siteTruthFromSnapshot(snapshot)
-      : siteTruthFromHarvest((deps.loadHarvest ?? loadCachedHarvestTruth)());
+      ? siteTruthFromSnapshot(snapshot, harvestSite)
+      : harvestSite;
     return {
       status: "ok",
       queue: buildReviewQueue({ hubRows, site, decidedKeys: decided }),

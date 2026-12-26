@@ -274,7 +274,11 @@ export function SalesStockView({
                 : "Nothing matches this sales tab."
             : safeWarn,
         );
-        if (result.backgroundSyncQueued && nextBadge.tone !== "green") {
+        if (
+          result.backgroundSyncQueued &&
+          nextBadge.shouldQueueBackgroundSync &&
+          nextBadge.tone !== "green"
+        ) {
           startBackgroundPolling(result.syncedAt);
         }
         // Never surface raw rate-limit or timeout developer strings; badge status carries staleness.

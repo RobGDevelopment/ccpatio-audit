@@ -1,5 +1,8 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { JSDOM } from "jsdom";
+import React from "react";
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import sharp from "sharp";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { PgDialect } from "drizzle-orm/pg-core";
@@ -21,6 +24,9 @@ const h = vi.hoisted(() => ({
   listingUpdates: [] as Array<Record<string, unknown>>,
   writtenAudits: [] as Array<Record<string, unknown>>,
   dbExecuteCalls: 0,
+  embedFetchCalls: [] as Array<{ url: string; init?: RequestInit }>,
+  salesActionCalls: 0,
+  salesActionResult: null as Record<string, unknown> | null,
 }));
 
 vi.mock("@/server/db/client", () => ({
@@ -120,6 +126,47 @@ vi.mock("@/server/assets/asset-studio-auth", () => ({
   authenticateAssetStudioRequest: async () => ({ ok: true, actor: "qa-admin" }),
 }));
 
+vi.mock("@/components/embed/EmbedSessionProvider", () => ({
+  useEmbedSession: () => ({
+    embedToken: "test-embed-token",
+    embedFetch: async (url: string, init?: RequestInit) => {
+      h.embedFetchCalls.push({ url, init });
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    },
+  }),
+}));
+
+vi.mock("@/app/showroom/actions", () => ({
+  loadShowroomSalesInventoryAction: async () => {
+    h.salesActionCalls += 1;
+    return (
+      h.salesActionResult ?? {
+        ok: true,
+        cards: [],
+        rows: [],
+        syncedAt: new Date(Date.now() - 5 * 60 * 1000).toISOString(),
+        stale: true,
+        warning: null,
+        elapsedMs: 1,
+        badge: {
+          tone: "red",
+          ageMs: 5 * 60 * 1000,
+          label: "Hub synced",
+          statusLabel: "Snapshot Stale — Refresh",
+          showRefreshButton: true,
+          shouldQueueBackgroundSync: false,
+        },
+        syncErrored: true,
+        backgroundSyncQueued: false,
+        tabCounts: {},
+        certifiedTotalCount: 0,
+      }
+    );
+  },
+  listActiveShowroomHolds: async () => ({ ok: true, holds: [] }),
+  resolveShowroomHoldActor: async () => ({ ok: true, name: "QA Rep" }),
+}));
+
 import {
   WOO_SITE_TRUTH_MAX_PARENTS,
   WOO_SITE_TRUTH_REQUEST_DELAY_MS,
@@ -145,6 +192,7 @@ import {
   SNAPSHOT_MAX_AGE_MS,
   buildReviewQueue,
   loadReviewQueue,
+  proposalLengthOk,
   resolveReviewSiteTruthSource,
   siteTruthFromHarvest,
   siteTruthFromSnapshot,
@@ -159,6 +207,7 @@ import {
 } from "@/server/stock/showroom-snapshot";
 import { resolveHubSyncBadge } from "@/server/stock/hub-sync-freshness";
 import { POST as intakeCommitPost } from "@/app/api/ecommerce/intake-upload-commit/route";
+import { SalesStockView } from "@/app/showroom/stock/SalesStockView";
 
 async function makeGpsJpeg(width = 64, height = 48): Promise<Buffer> {
   return sharp({
@@ -227,6 +276,9 @@ beforeEach(() => {
   h.listingUpdates = [];
   h.writtenAudits = [];
   h.dbExecuteCalls = 0;
+  h.embedFetchCalls = [];
+  h.salesActionCalls = 0;
+  h.salesActionResult = null;
 });
 
 describe("1. WooCommerce site truth snapshot cron", () => {
@@ -501,6 +553,177 @@ describe("3. siteTruthFromSnapshot and REVIEW_SITE_TRUTH_SOURCE gating", () => {
       expect(freshRes.queue.available.seo_woo_blank).toBe(true);
     }
   });
+
+  it("layers fresh snapshot price + SEO onto harvest truth without losing dims_* or body_copy_duplicate counts, and populates seo_woo_* consistently", async () => {
+    const nowMs = Date.parse("2026-12-28T12:00:00.000Z");
+    const freshGeneratedAt = new Date(nowMs - 60 * 60 * 1000).toISOString();
+    const sharedBody =
+      "Powder-coated aluminum frame crafted for desert sun, coastal salt air, and commercial hospitality patios.";
+    const harvest = {
+      generatedAt: "2026-12-20T00:00:00.000Z",
+      tab3CatalogRows: [{ globalSku: "SKU-CRATE", livePrice: 900 }],
+      tab2Conflicts: [
+        { globalSku: "SKU-CRATE", field: "dimensions", hubValue: '36" x 36" x 32"', liveValue: '40" x 40" x 32"', stagingValue: null },
+        { globalSku: "SKU-HEIGHT", field: "dimensions", hubValue: '36" x 36" x 32"', liveValue: '36" x 36" x 36"', stagingValue: null },
+        { globalSku: "SKU-TYPO", field: "dimensions", hubValue: '36" x 36" x 32"', liveValue: '36" x 28" x 32"', stagingValue: null },
+        { globalSku: "SKU-CRATE", field: "marketing_description", hubValue: "a", liveValue: sharedBody, stagingValue: null },
+        { globalSku: "SKU-HEIGHT", field: "marketing_description", hubValue: "b", liveValue: sharedBody, stagingValue: null },
+      ],
+    };
+    const hubRows: HubReviewRow[] = [
+      sampleHubRow({
+        globalSku: "SKU-CRATE",
+        listingId: "l-1",
+        productName: "Bravada Dining Chair",
+        storefrontDisplayTitle: "Bravada Dining Chair",
+        overallWidthIn: "36",
+        overallDepthIn: "36",
+        overallHeightIn: "32",
+        aluminumMsrp: "1000",
+        seoDescription: "Clean Hub SEO description for Bravada Dining Chair.",
+      }),
+      sampleHubRow({
+        globalSku: "SKU-HEIGHT",
+        listingId: "l-2",
+        productName: "Bravada Lounge Chair",
+        storefrontDisplayTitle: "Bravada Lounge Chair",
+        overallWidthIn: "36",
+        overallDepthIn: "36",
+        overallHeightIn: "32",
+        aluminumMsrp: "1200",
+        seoDescription: "Clean Hub SEO description for Bravada Lounge Chair.",
+      }),
+      sampleHubRow({
+        globalSku: "SKU-TYPO",
+        listingId: "l-3",
+        productName: "Bravada Side Table",
+        storefrontDisplayTitle: "Bravada Side Table",
+        overallWidthIn: "36",
+        overallDepthIn: "36",
+        overallHeightIn: "32",
+        aluminumMsrp: "600",
+        seoDescription: "Clean Hub SEO description for Bravada Side Table.",
+      }),
+      sampleHubRow({
+        globalSku: "SKU-CLEAN-A",
+        listingId: "l-4",
+        productName: "Bravada Coffee Table",
+        storefrontDisplayTitle: "Bravada Coffee Table",
+        aluminumMsrp: "800",
+        seoDescription: "Clean Hub SEO description for Bravada Coffee Table.",
+      }),
+      sampleHubRow({
+        globalSku: "SKU-CLEAN-B",
+        listingId: "l-5",
+        productName: "Bravada End Table",
+        storefrontDisplayTitle: "Bravada End Table",
+        aluminumMsrp: "700",
+        seoDescription: "Clean Hub SEO description for Bravada End Table.",
+      }),
+      sampleHubRow({
+        globalSku: "SKU-CLEAN-C",
+        listingId: "l-6",
+        productName: "Bravada Chaise",
+        storefrontDisplayTitle: "Bravada Chaise",
+        aluminumMsrp: "1800",
+        seoDescription: "Clean Hub SEO description for Bravada Chaise.",
+      }),
+      sampleHubRow({
+        globalSku: "SKU-CLEAN-D",
+        listingId: "l-7",
+        productName: "Bravada Ottoman",
+        storefrontDisplayTitle: "Bravada Ottoman",
+        aluminumMsrp: "500",
+        seoDescription: "Clean Hub SEO description for Bravada Ottoman.",
+      }),
+      sampleHubRow({
+        globalSku: "SKU-CLEAN-E",
+        listingId: "l-8",
+        productName: "Bravada Loveseat",
+        storefrontDisplayTitle: "Bravada Loveseat",
+        aluminumMsrp: "2100",
+        seoDescription: "Clean Hub SEO description for Bravada Loveseat.",
+      }),
+      sampleHubRow({
+        globalSku: "SKU-CLEAN-F",
+        listingId: "l-9",
+        productName: "Bravada Bar Stool",
+        storefrontDisplayTitle: "Bravada Bar Stool",
+        aluminumMsrp: "750",
+        seoDescription: "Clean Hub SEO description for Bravada Bar Stool.",
+      }),
+      sampleHubRow({
+        globalSku: "SKU-CLEAN-G",
+        listingId: "l-10",
+        productName: "Bravada Bench",
+        storefrontDisplayTitle: "Bravada Bench",
+        aluminumMsrp: "1100",
+        seoDescription: "Clean Hub SEO description for Bravada Bench.",
+      }),
+    ];
+
+    const harvestRes = await loadReviewQueue({
+      env: { REVIEW_SITE_TRUTH_SOURCE: "harvest" },
+      loadHubRows: async () => hubRows,
+      loadHarvest: () => harvest as never,
+      loadDecided: async () => new Set<string>(),
+      nowMs,
+    });
+    const snapshotRes = await loadReviewQueue({
+      env: { REVIEW_SITE_TRUTH_SOURCE: "snapshot" },
+      loadHubRows: async () => hubRows,
+      loadHarvest: () => harvest as never,
+      loadSnapshot: async () => ({
+        generatedAt: freshGeneratedAt,
+        // 9 of 10 carry non-empty rank_math_description (90% >= 80% -> seoMetaAvailable: true)
+        // SKU-CRATE is blank, SKU-HEIGHT is ellipsis-truncated, SKU-TYPO updated price to 750
+        items: [
+          { sku: "SKU-CRATE", regular_price: "1000", rank_math_description: "   " },
+          { sku: "SKU-HEIGHT", regular_price: "1200", rank_math_description: "Bravada Lounge Chair built for outdoor living..." },
+          { sku: "SKU-TYPO", regular_price: "750", rank_math_description: "Bravada Side Table in welded powder-coated aluminum." },
+          { sku: "SKU-CLEAN-A", regular_price: "800", rank_math_description: "Bravada Coffee Table in welded powder-coated aluminum." },
+          { sku: "SKU-CLEAN-B", regular_price: "700", rank_math_description: "Bravada End Table in welded powder-coated aluminum." },
+          { sku: "SKU-CLEAN-C", regular_price: "1800", rank_math_description: "Bravada Chaise in welded powder-coated aluminum." },
+          { sku: "SKU-CLEAN-D", regular_price: "500", rank_math_description: "Bravada Ottoman in welded powder-coated aluminum." },
+          { sku: "SKU-CLEAN-E", regular_price: "2100", rank_math_description: "Bravada Loveseat in welded powder-coated aluminum." },
+          { sku: "SKU-CLEAN-F", regular_price: "750", rank_math_description: "Bravada Bar Stool in welded powder-coated aluminum." },
+          { sku: "SKU-CLEAN-G", regular_price: "1100", rank_math_description: "Bravada Bench in welded powder-coated aluminum." },
+        ],
+      }),
+      loadDecided: async () => new Set<string>(),
+      nowMs,
+    });
+
+    expect(harvestRes.status).toBe("ok");
+    expect(snapshotRes.status).toBe("ok");
+    if (harvestRes.status !== "ok" || snapshotRes.status !== "ok") return;
+
+    // Parity: dims_* and body_copy_duplicate preserve identical counts & SKUs across harvest and layered snapshot
+    for (const bucket of ["dims_site_crate", "dims_crate_plus4", "dims_height_plus4", "dims_typo", "body_copy_duplicate"] as const) {
+      expect(snapshotRes.queue.cards[bucket].map((c) => c.globalSku)).toEqual(
+        harvestRes.queue.cards[bucket].map((c) => c.globalSku),
+      );
+      expect(snapshotRes.queue.cards[bucket].length).toBeGreaterThan(0);
+    }
+
+    // Snapshot price layered onto harvest: SKU-TYPO 600 vs 750 -> price_major
+    expect(snapshotRes.queue.cards.price_major.map((c) => c.globalSku)).toEqual(["SKU-TYPO"]);
+
+    // seo_woo_blank & seo_woo_ellipsis availability + generated cards are 100% consistent
+    expect(harvestRes.queue.available.seo_woo_blank).toBe(false);
+    expect(harvestRes.queue.cards.seo_woo_blank).toHaveLength(0);
+    expect(harvestRes.queue.available.seo_woo_ellipsis).toBe(false);
+    expect(harvestRes.queue.cards.seo_woo_ellipsis).toHaveLength(0);
+
+    expect(snapshotRes.queue.available.seo_woo_blank).toBe(true);
+    expect(snapshotRes.queue.available.seo_woo_ellipsis).toBe(true);
+    expect(snapshotRes.queue.cards.seo_woo_blank.map((c) => c.globalSku)).toEqual(["SKU-CRATE"]);
+    expect(snapshotRes.queue.cards.seo_woo_ellipsis.map((c) => c.globalSku)).toEqual(["SKU-HEIGHT"]);
+    expect(snapshotRes.queue.cards.seo_woo_blank[0]!.before).toBeNull();
+    expect(proposalLengthOk(snapshotRes.queue.cards.seo_woo_blank[0]!.proposed)).toBe(true);
+    expect(snapshotRes.queue.cards.seo_woo_ellipsis[0]!.before).toContain("...");
+    expect(proposalLengthOk(snapshotRes.queue.cards.seo_woo_ellipsis[0]!.proposed)).toBe(true);
+  });
 });
 
 describe("4. Public image commit EXIF strip + wiring", () => {
@@ -586,11 +809,16 @@ describe("4. Public image commit EXIF strip + wiring", () => {
     const landed = h.storageObjects.get(renderPath)!.bytes;
     expect((await sharp(landed).metadata()).exif).toBeUndefined();
 
-    // commit-upload finish_swatch branch wires stripPublicImageOnCommit
+    // commit-upload delegates BOTH finish_swatch and product_3d (cad-models) to stripPublicImageOnCommit
+    // with zero duplicated inline stripImageMasterMetadata block
     const commitSrc = read("src/app/api/assets/commit-upload/route.ts");
     const finishIdx = commitSrc.indexOf('if (target.kind === "finish_swatch")');
     expect(finishIdx).toBeGreaterThan(-1);
     expect(commitSrc.slice(finishIdx, finishIdx + 500)).toContain("stripPublicImageOnCommit");
+    const cadIdx = commitSrc.indexOf('target.bucket === "cad-models"');
+    expect(cadIdx).toBeGreaterThan(-1);
+    expect(commitSrc.slice(cadIdx, cadIdx + 550)).toContain("stripPublicImageOnCommit");
+    expect(commitSrc).not.toContain("stripImageMasterMetadata");
   });
 });
 
@@ -757,6 +985,7 @@ describe("6. Honest Katana stock badge", () => {
     });
     expect(badge.tone).toBe("red");
     expect(badge.showRefreshButton).toBe(true);
+    expect(badge.shouldQueueBackgroundSync).toBe(false);
 
     // Persistent error on fresh snapshot must NOT re-queue background Katana sync on page view
     const queued = await enqueueBackgroundShowroomSync({ reason: "showroom-sales-read" });
@@ -767,6 +996,67 @@ describe("6. Honest Katana stock badge", () => {
     const syncingHub = await readShowroomSnapshotFromHub();
     expect(syncingHub.syncErrored).toBe(false);
     expect(syncingHub.stale).toBe(false);
+  });
+
+  it("fresh lastSyncedAt + syncError never auto-POSTs or shows background-sync pill on mount in SalesStockView, while manual Refresh still works", async () => {
+    const nowMs = Date.now();
+    const freshIso = new Date(nowMs - 5 * 60 * 1000).toISOString();
+    const badge = resolveHubSyncBadge(freshIso, nowMs, { syncError: "sync_failed" });
+    expect(badge.tone).toBe("red");
+    expect(badge.showRefreshButton).toBe(true);
+    expect(badge.shouldQueueBackgroundSync).toBe(false);
+
+    const dom = new JSDOM("<!doctype html><html><body></body></html>", {
+      url: "https://hub.test/embed/showroom",
+    });
+    const prevGlobals = {
+      window: globalThis.window,
+      document: globalThis.document,
+      HTMLElement: globalThis.HTMLElement,
+      IS_REACT_ACT_ENVIRONMENT: (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT,
+    };
+    Object.assign(globalThis, {
+      window: dom.window,
+      document: dom.window.document,
+      HTMLElement: dom.window.HTMLElement,
+      IS_REACT_ACT_ENVIRONMENT: true,
+    });
+
+    try {
+      const SalesStockViewComp = SalesStockView as React.ComponentType<
+        NonNullable<React.ComponentProps<typeof SalesStockView>>
+      >;
+      const rendered = render(
+        React.createElement(SalesStockViewComp, {
+          initialCards: [],
+          initialSyncedAt: freshIso,
+          initialBadge: badge,
+          initialSyncError: "sync_failed",
+        }),
+      );
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      expect(h.embedFetchCalls).toHaveLength(0);
+      expect(rendered.queryByTestId("katana-background-sync-pill")).toBeNull();
+      const badgeEl = rendered.getByTestId("hub-synced-badge");
+      expect(badgeEl.getAttribute("data-tone")).toBe("red");
+
+      // Manual Refresh button still works
+      const refreshBtn = rendered.getByTestId("hub-sync-refresh");
+      await act(async () => {
+        fireEvent.click(refreshBtn);
+        await Promise.resolve();
+      });
+      expect(h.embedFetchCalls).toHaveLength(1);
+      expect(h.embedFetchCalls[0]!.url).toBe("/api/katana/showroom-inventory");
+      expect(h.embedFetchCalls[0]!.init?.method).toBe("POST");
+    } finally {
+      cleanup();
+      dom.window.close();
+      Object.assign(globalThis, prevGlobals);
+    }
   });
 
   it("wires syncError into all 9 desktop/API/server callers while keeping enqueueBackgroundShowroomSync age-only", () => {
