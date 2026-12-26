@@ -5,6 +5,12 @@
  * `WOO_SITE_TRUTH_SNAPSHOT_MODE=off|log|live` (default `off`). Issues bounded GETs
  * (max 200 published parents + variations for variable parents, 400ms spacing, 8s timeout)
  * and persists one append-only `portal_audit_log` row per live run.
+ *
+ * Every item is tagged with its Woo identity (`woo_id`, `parent_id`, `is_variation`) so the review
+ * queue can measure SEO coverage per product page and raise at most one card per Woo parent. A
+ * variation has no product page of its own: the Rank Math description shown for it is the parent's,
+ * so a variation without its own description inherits the parent's from the parent record already
+ * fetched (no extra request).
  */
 import { inngest } from "@/inngest/client";
 import { writePortalAuditEntry } from "@/server/ecommerce/portal-audit-log";
@@ -29,7 +35,16 @@ export type WooSiteTruthItem = {
   sku: string;
   regular_price: string | null;
   rank_math_description: string | null;
+  /** Woo product id (parents) or variation id (variations); null when Woo sent no usable id. */
+  woo_id: number | null;
+  /** Woo parent product id for a variation; null for a parent product. */
+  parent_id: number | null;
+  is_variation: boolean;
 };
+
+type SnapshotItemIdentity =
+  | { isVariation: false }
+  | { isVariation: true; parentId: number; parentDescription: string | null };
 
 export type WooSiteTruthSnapshotRunResult = {
   ok: true;
@@ -93,13 +108,27 @@ function extractRankMathDescription(metaData: unknown): string | null {
   return null;
 }
 
-function toSnapshotItem(record: Record<string, unknown>): WooSiteTruthItem | null {
+function positiveIntegerOrNull(raw: unknown): number | null {
+  const n = Number(raw);
+  return Number.isInteger(n) && n > 0 ? n : null;
+}
+
+function toSnapshotItem(
+  record: Record<string, unknown>,
+  identity: SnapshotItemIdentity,
+): WooSiteTruthItem | null {
   const sku = typeof record.sku === "string" ? record.sku.trim() : "";
   if (!sku) return null;
+  const ownDescription = extractRankMathDescription(record.meta_data);
   return {
     sku,
     regular_price: normalizePriceString(record.regular_price, record.price),
-    rank_math_description: extractRankMathDescription(record.meta_data),
+    rank_math_description: identity.isVariation
+      ? ownDescription ?? identity.parentDescription
+      : ownDescription,
+    woo_id: positiveIntegerOrNull(record.id),
+    parent_id: identity.isVariation ? identity.parentId : null,
+    is_variation: identity.isVariation,
   };
 }
 
@@ -144,8 +173,10 @@ function mergeSnapshotItem(
     bySku.set(key, candidate);
     return;
   }
+  // Woo answers a variation without its own SKU with the parent's SKU; the first record seen
+  // (the parent) keeps its identity tags.
   bySku.set(key, {
-    sku: prev.sku,
+    ...prev,
     regular_price: prev.regular_price ?? candidate.regular_price,
     rank_math_description: prev.rank_math_description ?? candidate.rank_math_description,
   });
@@ -213,12 +244,13 @@ export async function runWooSiteTruthSnapshot(
   let fetchedVariations = 0;
 
   for (const parent of parents) {
-    mergeSnapshotItem(bySku, toSnapshotItem(parent));
+    mergeSnapshotItem(bySku, toSnapshotItem(parent, { isVariation: false }));
     const parentType = typeof parent.type === "string" ? parent.type.trim().toLowerCase() : "";
-    const parentId = Number(parent.id);
-    if (parentType !== "variable" || !Number.isInteger(parentId) || parentId <= 0) {
+    const parentId = positiveIntegerOrNull(parent.id);
+    if (parentType !== "variable" || parentId === null) {
       continue;
     }
+    const parentDescription = extractRankMathDescription(parent.meta_data);
     for (let varPage = 1; varPage <= WOO_SITE_TRUTH_MAX_VARIATION_PAGES; varPage += 1) {
       const varQuery = new URLSearchParams({
         per_page: String(WOO_SITE_TRUTH_PER_PAGE),
@@ -231,7 +263,10 @@ export async function runWooSiteTruthSnapshot(
       if (variations.length === 0) break;
       fetchedVariations += variations.length;
       for (const variation of variations) {
-        mergeSnapshotItem(bySku, toSnapshotItem(variation));
+        mergeSnapshotItem(
+          bySku,
+          toSnapshotItem(variation, { isVariation: true, parentId, parentDescription }),
+        );
       }
       if (variations.length < WOO_SITE_TRUTH_PER_PAGE) break;
     }

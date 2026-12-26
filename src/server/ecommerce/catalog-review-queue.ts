@@ -256,17 +256,41 @@ export interface SiteReviewItem {
   dims: Dims3 | null;
   bodyText: string | null;
   seoDescription?: string | null;
+  /** Set only for SKUs present in the scheduled snapshot: the Woo product page this SKU belongs to. */
+  seoGroupKey?: string;
+  /** True when this SKU is the parent product itself (or an untagged snapshot row). */
+  seoIsParent?: boolean;
+}
+
+/** One Woo product page in the snapshot: the description shown on it decides its SEO card. */
+interface SnapshotSeoGroup {
+  description: string | null;
 }
 
 export type ReviewSiteTruthSource = "harvest" | "snapshot";
 const WOO_SITE_TRUTH_SNAPSHOT_ACTION = "woo_site_truth_snapshot";
 export const SNAPSHOT_MAX_AGE_MS = 36 * 60 * 60 * 1000;
-const SNAPSHOT_SEO_COVERAGE_THRESHOLD = 0.8;
+/**
+ * Share of Woo parent products that must carry a Rank Math description before the website SEO
+ * buckets open. A sanity guard against an empty or broken REST meta read, not a quality target.
+ */
+const SNAPSHOT_PARENT_SEO_COVERAGE_THRESHOLD = 0.5;
+/**
+ * Snapshot rows written before items carried parent tags cannot be measured per parent, so they
+ * keep the earlier all-SKU rule. An older row therefore never opens a gate it kept shut before.
+ */
+const UNTAGGED_SNAPSHOT_SEO_COVERAGE_THRESHOLD = 0.8;
 
 export interface WooSiteTruthSnapshotItem {
   sku: string;
   regular_price?: string | number | null;
   rank_math_description?: string | null;
+  /** Woo product id (parents) or variation id (variations). Absent on older rows. */
+  woo_id?: number | null;
+  /** Woo parent product id for a variation; 0 or null for a parent. Absent on older rows. */
+  parent_id?: number | null;
+  /** Absent on older rows, which are then read as untagged. */
+  is_variation?: boolean;
 }
 
 export interface WooSiteTruthSnapshotPayload {
@@ -296,6 +320,8 @@ export interface SiteTruth {
   /** The harvest snapshot carries no website meta descriptions; those 2 buckets wait for it. */
   seoMetaAvailable: boolean;
   generatedAt: string | null;
+  /** Snapshot product pages keyed by `SiteReviewItem.seoGroupKey`; absent for harvest truth. */
+  seoGroups?: ReadonlyMap<string, SnapshotSeoGroup>;
 }
 
 type HarvestTruth = NonNullable<ReturnType<typeof loadCachedHarvestTruth>>;
@@ -372,7 +398,38 @@ export function siteTruthFromHarvest(harvest: HarvestTruth | null): SiteTruth {
   return { items, seoMetaAvailable: false, generatedAt: harvest?.generatedAt ?? null };
 }
 
-/** Website-side values per SKU from the scheduled WooCommerce snapshot row, layered onto harvest truth. */
+function positiveIdOrNull(raw: unknown): number | null {
+  return typeof raw === "number" && Number.isInteger(raw) && raw > 0 ? raw : null;
+}
+
+type SnapshotIdentity = { groupKey: string; isParent: boolean };
+
+/**
+ * The Woo product page a tagged snapshot row belongs to: a parent groups under its own id, a
+ * variation under its parent's id. Null when the row does not carry a complete, valid tag.
+ */
+function taggedSnapshotIdentity(row: WooSiteTruthSnapshotItem): SnapshotIdentity | null {
+  if (typeof row.is_variation !== "boolean") return null;
+  if (row.is_variation) {
+    const parentId = positiveIdOrNull(row.parent_id);
+    return parentId === null ? null : { groupKey: `woo:${parentId}`, isParent: false };
+  }
+  const ownId = positiveIdOrNull(row.woo_id);
+  const parentIdBlank = row.parent_id == null || row.parent_id === 0;
+  return ownId === null || !parentIdBlank ? null : { groupKey: `woo:${ownId}`, isParent: true };
+}
+
+type SnapshotSkuEntry = SnapshotIdentity & { sku: string; description: string | null };
+
+/**
+ * Website-side values per SKU from the scheduled WooCommerce snapshot row, layered onto harvest truth.
+ *
+ * A payload is read as parent-tagged only when every row carries a valid tag. Then SEO coverage is
+ * measured across parent products only (variations share the parent's product page) and must reach
+ * 50%. Any other payload (rows written before the tags existed, or a partly tagged row) is read
+ * conservatively as untagged: each SKU is its own product page and the earlier all-SKU 80% rule
+ * applies, so such a row can never open a gate it kept shut before.
+ */
 export function siteTruthFromSnapshot(
   snapshot: WooSiteTruthSnapshotPayload | null,
   baseHarvest?: SiteTruth | null,
@@ -383,17 +440,25 @@ export function siteTruthFromSnapshot(
       items.set(key, { ...item });
     }
   }
-  const snapshotSkus = new Map<string, boolean>();
-  for (const row of snapshot?.items ?? []) {
-    const key = typeof row?.sku === "string" ? row.sku.trim().toUpperCase() : "";
-    if (!key) continue;
+  const rows = (snapshot?.items ?? []).filter(
+    (row): row is WooSiteTruthSnapshotItem =>
+      typeof row?.sku === "string" && row.sku.trim().length > 0,
+  );
+  const tagged = rows.length > 0 && rows.every((row) => taggedSnapshotIdentity(row) !== null);
+
+  const snapshotSkus = new Map<string, SnapshotSkuEntry>();
+  for (const row of rows) {
+    const key = row.sku.trim().toUpperCase();
     const price = posNum(row.regular_price);
     const seoDesc = textOrNull(row.rank_math_description);
-    const seenInSnapshot = snapshotSkus.has(key);
-    if (!seenInSnapshot) {
-      snapshotSkus.set(key, Boolean(seoDesc));
-    } else if (seoDesc && !snapshotSkus.get(key)) {
-      snapshotSkus.set(key, true);
+    const seen = snapshotSkus.get(key);
+    if (!seen) {
+      const identity = tagged
+        ? (taggedSnapshotIdentity(row) as SnapshotIdentity)
+        : { groupKey: `sku:${key}`, isParent: true };
+      snapshotSkus.set(key, { ...identity, sku: key, description: seoDesc });
+    } else if (seoDesc && !seen.description) {
+      seen.description = seoDesc;
     }
     const prev = items.get(key);
     if (!prev) {
@@ -405,7 +470,7 @@ export function siteTruthFromSnapshot(
         bodyText: null,
         seoDescription: seoDesc,
       });
-    } else if (!seenInSnapshot) {
+    } else if (!seen) {
       // Layer snapshot price & SEO description onto harvest truth while preserving dims & bodyText.
       if (price != null) prev.price = price;
       if (seoDesc != null) prev.seoDescription = seoDesc;
@@ -414,17 +479,51 @@ export function siteTruthFromSnapshot(
       if (!prev.seoDescription && seoDesc) prev.seoDescription = seoDesc;
     }
   }
-  const total = snapshotSkus.size;
-  let withDescription = 0;
-  for (const hasDesc of snapshotSkus.values()) {
-    if (hasDesc) withDescription += 1;
+
+  // A product page shows its parent's description. Without the parent row, the first variation
+  // (by SKU) that carries one stands in.
+  const seoGroups = new Map<string, SnapshotSeoGroup>();
+  const entries = [...snapshotSkus.values()].sort((a, b) => a.sku.localeCompare(b.sku));
+  for (const entry of entries) {
+    if (!entry.isParent) continue;
+    const group = seoGroups.get(entry.groupKey);
+    if (!group) seoGroups.set(entry.groupKey, { description: entry.description });
+    else if (!group.description && entry.description) group.description = entry.description;
   }
-  const seoMetaAvailable =
-    total > 0 && withDescription / total >= SNAPSHOT_SEO_COVERAGE_THRESHOLD;
+  const parentPages = new Set(seoGroups.keys());
+  for (const entry of entries) {
+    if (entry.isParent || parentPages.has(entry.groupKey)) continue;
+    const group = seoGroups.get(entry.groupKey);
+    if (!group) seoGroups.set(entry.groupKey, { description: entry.description });
+    else if (!group.description && entry.description) group.description = entry.description;
+  }
+
+  let parents = 0;
+  let parentsWithDescription = 0;
+  for (const entry of entries) {
+    const item = items.get(entry.sku);
+    if (item) {
+      item.seoGroupKey = entry.groupKey;
+      item.seoIsParent = entry.isParent;
+      const inherited = seoGroups.get(entry.groupKey)?.description ?? null;
+      if (!entry.isParent && !textOrNull(item.seoDescription) && inherited) {
+        item.seoDescription = inherited;
+      }
+    }
+    if (entry.isParent) {
+      parents += 1;
+      if (entry.description) parentsWithDescription += 1;
+    }
+  }
+  const threshold = tagged
+    ? SNAPSHOT_PARENT_SEO_COVERAGE_THRESHOLD
+    : UNTAGGED_SNAPSHOT_SEO_COVERAGE_THRESHOLD;
+  const seoMetaAvailable = parents > 0 && parentsWithDescription / parents >= threshold;
   return {
     items,
     seoMetaAvailable,
     generatedAt: snapshot?.generatedAt ?? null,
+    seoGroups,
   };
 }
 
@@ -504,6 +603,24 @@ function makeCard(input: Omit<ReviewCard, "cardId" | "casToken">): ReviewCard {
   };
 }
 
+type SeoCardCandidate = {
+  row: HubReviewRow;
+  sku: string;
+  title: string;
+  locked: ReadonlySet<string>;
+  isParent: boolean;
+  siteSeo: string | null;
+};
+
+/**
+ * Which Hub row carries the single SEO card for a Woo product page: the row mapped to the parent
+ * product wins; when only variations map to Hub rows, the lead variation (first by SKU) does.
+ */
+function preferSeoCandidate(next: SeoCardCandidate, held: SeoCardCandidate): boolean {
+  if (next.isParent !== held.isParent) return next.isParent;
+  return next.sku.localeCompare(held.sku) < 0;
+}
+
 /** Pure: Hub rows + website truth → cards per bucket. Re-implements no comparison math. */
 export function buildReviewQueue(input: {
   hubRows: readonly HubReviewRow[];
@@ -524,6 +641,7 @@ export function buildReviewQueue(input: {
   available.price_major = sitePricesAvailable;
 
   const seen = new Set<string>();
+  const seoCandidates = new Map<string, SeoCardCandidate>();
   for (const row of input.hubRows) {
     const sku = row.globalSku.trim().toUpperCase();
     if (!sku || seen.has(sku)) continue;
@@ -596,48 +714,19 @@ export function buildReviewQueue(input: {
       }
     }
 
-    // (b2) website SEO meta descriptions (only when the scheduled snapshot has >=80% SEO coverage)
-    if (input.site.seoMetaAvailable) {
-      const siteSeo = textOrNull(site.seoDescription);
-      if (!siteSeo) {
-        const proposed = proposeSeoDescription(row);
-        cards.seo_woo_blank.push(
-          makeCard({
-            bucket: "seo_woo_blank",
-            globalSku: sku,
-            field: "seo_description",
-            before: null,
-            proposed,
-            liveValue: null,
-            operatorLocked: locked.has("seo_description"),
-            listingId: row.listingId,
-            title,
-            meta: {
-              proposedChars: proposed.length,
-              proposedEllipsis: isLegacyTruncatedSeoDescription(proposed),
-            },
-          }),
-        );
-      } else if (isLegacyTruncatedSeoDescription(siteSeo)) {
-        const proposed = proposeSeoDescription(row);
-        cards.seo_woo_ellipsis.push(
-          makeCard({
-            bucket: "seo_woo_ellipsis",
-            globalSku: sku,
-            field: "seo_description",
-            before: siteSeo,
-            proposed,
-            liveValue: siteSeo,
-            operatorLocked: locked.has("seo_description"),
-            listingId: row.listingId,
-            title,
-            meta: {
-              proposedChars: proposed.length,
-              proposedEllipsis: isLegacyTruncatedSeoDescription(proposed),
-            },
-          }),
-        );
-      }
+    // (b2) website SEO meta descriptions: only SKUs present in the scheduled snapshot, one Hub row
+    // per Woo product page (cards are emitted after this loop).
+    if (input.site.seoMetaAvailable && site.seoGroupKey) {
+      const candidate: SeoCardCandidate = {
+        row,
+        sku,
+        title,
+        locked,
+        isParent: site.seoIsParent === true,
+        siteSeo: site.seoDescription ?? null,
+      };
+      const held = seoCandidates.get(site.seoGroupKey);
+      if (!held || preferSeoCandidate(candidate, held)) seoCandidates.set(site.seoGroupKey, candidate);
     }
 
     // (a) website shows crate size + size mismatches
@@ -694,6 +783,35 @@ export function buildReviewQueue(input: {
         }
       }
     }
+  }
+
+  for (const [groupKey, candidate] of seoCandidates) {
+    const group = input.site.seoGroups?.get(groupKey);
+    const siteSeo = textOrNull(group ? group.description : candidate.siteSeo);
+    const bucket: ReviewBucket | null = !siteSeo
+      ? "seo_woo_blank"
+      : isLegacyTruncatedSeoDescription(siteSeo)
+        ? "seo_woo_ellipsis"
+        : null;
+    if (!bucket) continue;
+    const proposed = proposeSeoDescription(candidate.row);
+    cards[bucket].push(
+      makeCard({
+        bucket,
+        globalSku: candidate.sku,
+        field: "seo_description",
+        before: siteSeo,
+        proposed,
+        liveValue: siteSeo,
+        operatorLocked: candidate.locked.has("seo_description"),
+        listingId: candidate.row.listingId,
+        title: candidate.title,
+        meta: {
+          proposedChars: proposed.length,
+          proposedEllipsis: isLegacyTruncatedSeoDescription(proposed),
+        },
+      }),
+    );
   }
 
   // Duplicate website body copy: one card per group of 2+ SKUs sharing the same long description.
@@ -831,6 +949,12 @@ async function loadLatestSiteTruthSnapshot(
           : null,
       rank_math_description:
         typeof rec.rank_math_description === "string" ? rec.rank_math_description : null,
+      // Older rows carry no tags; they stay absent here so the reader treats them as untagged.
+      ...(typeof rec.woo_id === "number" ? { woo_id: rec.woo_id } : {}),
+      ...(typeof rec.parent_id === "number" || rec.parent_id === null
+        ? { parent_id: rec.parent_id }
+        : {}),
+      ...(typeof rec.is_variation === "boolean" ? { is_variation: rec.is_variation } : {}),
     });
   }
   return { generatedAt, items };
