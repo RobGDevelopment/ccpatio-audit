@@ -8,13 +8,20 @@
  * Brand boundary: this module (like everything under `src/server/seo/`) says "CC Patio" only and
  * must never import the internal staff brand config.
  *
- * NAP: only values that already exist as tracked constants. Hours, geo coordinates, a Solana Beach
- * phone and the full Solana Beach address are NOT in the repo and are therefore omitted, never
- * invented.
+ * NAP & Showrooms: sourced from `showroom-profile.ts` (`SOLANA_BEACH_SHOWROOM_ADDRESS`,
+ * `CONCIERGE_PHONE_DISPLAY`, and tracked Scottsdale constants). Unverified showroom fields
+ * (hours, geo coordinates, postal codes, Solana Beach phone / region) stay undefined and are
+ * omitted rather than invented.
  */
-import { SOLANA_BEACH_SHOWROOM_ADDRESS } from "@/server/ecommerce/shipping-pickup-policy";
 import { CONCIERGE_PHONE_DISPLAY } from "@/server/shipping/zone-router";
 import { DEFAULT_LEAD_TIMES } from "@/server/ecommerce/lead-time-rules-pure";
+import {
+  isValidShowroomGeo,
+  normalizeShowroomOpeningHours,
+  normalizeShowroomPostalCode,
+  SHOWROOM_PROFILES,
+  type ShowroomProfile,
+} from "@/server/seo/showroom-profile";
 
 export const STOREFRONT_ORIGIN = "https://www.ccpatio.com";
 export const STOREFRONT_BRAND_NAME = "CC Patio";
@@ -26,11 +33,18 @@ export function allEoMode(env: Record<string, string | undefined> = process.env)
   return env.ALL_EO_MODE?.trim() === "live" ? "live" : "log";
 }
 
-/** Tracked NAP constants (names only; nothing typed in here by hand beyond city labels). */
+/** Tracked NAP constants derived from verified showroom profiles. */
 export const NAP = {
   phoneDisplay: CONCIERGE_PHONE_DISPLAY,
-  scottsdale: { street: "15037 N Scottsdale Rd", locality: "Scottsdale", region: "AZ" },
-  solanaBeach: { street: SOLANA_BEACH_SHOWROOM_ADDRESS, locality: "Solana Beach" },
+  scottsdale: {
+    street: SHOWROOM_PROFILES.scottsdale.streetAddress,
+    locality: SHOWROOM_PROFILES.scottsdale.addressLocality,
+    region: SHOWROOM_PROFILES.scottsdale.addressRegion ?? "AZ",
+  },
+  solanaBeach: {
+    street: SHOWROOM_PROFILES.solanaBeach.streetAddress,
+    locality: SHOWROOM_PROFILES.solanaBeach.addressLocality,
+  },
 } as const;
 
 /** `(480) 949-4500` → `+14809494500` (US only; null when the digits do not fit). */
@@ -160,18 +174,53 @@ function variantFor(item: PublicCatalogItem): Json {
   );
 }
 
-export function buildOrganizationNodes(): Json[] {
+export function buildOrganizationNodes(
+  profiles: readonly ShowroomProfile[] = [SHOWROOM_PROFILES.scottsdale, SHOWROOM_PROFILES.solanaBeach],
+): Json[] {
   const e164 = phoneToE164(NAP.phoneDisplay);
   const orgId = `${STOREFRONT_ORIGIN}/#organization`;
-  const store = (id: string, name: string, address: Json): Json => ({
-    "@type": "FurnitureStore",
-    "@id": `${STOREFRONT_ORIGIN}/#${id}`,
-    name,
-    parentOrganization: { "@id": orgId },
-    url: STOREFRONT_ORIGIN,
-    ...(e164 ? { telephone: e164 } : {}),
-    address: { "@type": "PostalAddress", addressCountry: "US", ...address },
-  });
+  const store = (profile: ShowroomProfile): Json => {
+    const rawPhone = profile.telephoneDisplay === undefined ? NAP.phoneDisplay : profile.telephoneDisplay;
+    const telephone = rawPhone ? phoneToE164(rawPhone) : null;
+    const region = profile.addressRegion?.trim();
+    const postalCode = normalizeShowroomPostalCode(profile.postalCode);
+    const address: Json = {
+      "@type": "PostalAddress",
+      addressCountry: "US",
+      streetAddress: profile.streetAddress,
+      addressLocality: profile.addressLocality,
+      ...(region ? { addressRegion: region } : {}),
+      ...(postalCode ? { postalCode } : {}),
+    };
+    const geo = isValidShowroomGeo(profile.geo, profile.stateCode)
+      ? {
+          "@type": "GeoCoordinates",
+          latitude: profile.geo.latitude,
+          longitude: profile.geo.longitude,
+        }
+      : null;
+    const hours = normalizeShowroomOpeningHours(profile.openingHoursSpecification);
+    return {
+      "@type": "FurnitureStore",
+      "@id": `${STOREFRONT_ORIGIN}/#${profile.id}`,
+      name: profile.name,
+      parentOrganization: { "@id": orgId },
+      url: STOREFRONT_ORIGIN,
+      ...(telephone ? { telephone } : {}),
+      address,
+      ...(geo ? { geo } : {}),
+      ...(hours
+        ? {
+            openingHoursSpecification: hours.map((h) => ({
+              "@type": "OpeningHoursSpecification",
+              dayOfWeek: [...h.dayOfWeek],
+              opens: h.opens,
+              closes: h.closes,
+            })),
+          }
+        : {}),
+    };
+  };
   return [
     {
       "@type": "Organization",
@@ -187,26 +236,43 @@ export function buildOrganizationNodes(): Json[] {
       url: STOREFRONT_ORIGIN,
       publisher: { "@id": orgId },
     },
-    store("showroom-scottsdale", `${STOREFRONT_BRAND_NAME} Scottsdale`, {
-      streetAddress: NAP.scottsdale.street,
-      addressLocality: NAP.scottsdale.locality,
-      addressRegion: NAP.scottsdale.region,
-    }),
-    store("showroom-solana-beach", `${STOREFRONT_BRAND_NAME} Solana Beach`, {
-      streetAddress: NAP.solanaBeach.street,
-      addressLocality: NAP.solanaBeach.locality,
-    }),
+    ...profiles.map(store),
   ];
 }
 
-function isCompleteVideo(video: PublicVideo | null): video is PublicVideo {
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?)?$/;
+
+export function isValidIsoDate(raw: string | null | undefined): boolean {
+  const trimmed = (raw ?? "").trim();
+  if (!ISO_DATE_RE.test(trimmed)) return false;
+  const [datePart] = trimmed.split("T");
+  const [yStr, mStr, dStr] = datePart!.split("-");
+  const y = Number(yStr);
+  const m = Number(mStr);
+  const d = Number(dStr);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return false;
+  return Number.isFinite(Date.parse(trimmed));
+}
+
+function isHttpsUrl(raw: string | null | undefined): boolean {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed) return false;
+  try {
+    return new URL(trimmed).protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+export function isCompleteVideo(video: PublicVideo | null): video is PublicVideo {
   return Boolean(
     video &&
       video.name.trim() &&
       video.description.trim() &&
-      video.thumbnailUrl.trim() &&
-      video.uploadDate.trim() &&
-      video.contentUrl.trim(),
+      isHttpsUrl(video.thumbnailUrl) &&
+      isValidIsoDate(video.uploadDate) &&
+      isHttpsUrl(video.contentUrl),
   );
 }
 

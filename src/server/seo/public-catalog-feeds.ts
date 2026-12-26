@@ -67,6 +67,8 @@ import { STAND_IN_WOO_PRODUCT_IDS } from "@/server/sentinel/standIns";
 import {
   allEoMode,
   buildEntityGraph,
+  isCompleteVideo,
+  isValidIsoDate,
   NAP,
   STOREFRONT_BRAND_NAME,
   STOREFRONT_ORIGIN,
@@ -74,6 +76,7 @@ import {
   type PublicCatalogItem,
   type PublicDims,
   type PublicLeadTime,
+  type PublicVideo,
 } from "@/server/seo/all-eo-entity-graph";
 import { probeAttributionTable } from "@/server/ghl/first-touch-attribution";
 import { containsBannedBrandTerm, normalizePublicVendorBrandName } from "@/server/seo/public-vendor-brand";
@@ -241,6 +244,7 @@ export interface PublicCatalogRow {
   galleryImageUrls: unknown;
   faqs: unknown;
   videoUrl: string | null;
+  productVideoMeta?: unknown;
   isActive: boolean | null;
   archivedAt: Date | null;
   wooProductId: string | null;
@@ -311,6 +315,41 @@ export interface BuiltPublicItem {
   item: PublicCatalogItem | null;
   exclusion: FeedExclusion | null;
   standIn3dSuppressed: boolean;
+}
+
+/**
+ * Fail-closed product video metadata resolver. Emits a complete `PublicVideo` only for live
+ * `phase_1` rows with a public `https://` video URL, a public `https://` thumbnail URL, and a
+ * valid ISO `uploadDate`.
+ */
+export function resolvePublicVideo(
+  row: Pick<PublicCatalogRow, "launchPhase" | "videoUrl" | "productVideoMeta">,
+  fallbackTitle: string,
+  fallbackDescription: string,
+): PublicVideo | null {
+  if (!isPhase1Launch(row.launchPhase)) return null;
+  if (!isPublicImageUrl(row.videoUrl)) return null;
+  const rawMeta = row.productVideoMeta;
+  if (!rawMeta || typeof rawMeta !== "object" || Array.isArray(rawMeta)) return null;
+  const meta = rawMeta as Record<string, unknown>;
+  const thumbnailUrl = typeof meta.thumbnailUrl === "string" ? meta.thumbnailUrl.trim() : "";
+  if (!isPublicImageUrl(thumbnailUrl)) return null;
+  const uploadDate = typeof meta.uploadDate === "string" ? meta.uploadDate.trim() : "";
+  if (!isValidIsoDate(uploadDate)) return null;
+  const name = cleanText(typeof meta.name === "string" ? meta.name : "", 200) || fallbackTitle;
+  const description = cleanText(typeof meta.description === "string" ? meta.description : "", 2000) || fallbackDescription;
+  const candidate: PublicVideo = {
+    name,
+    description,
+    thumbnailUrl,
+    uploadDate,
+    contentUrl: row.videoUrl.trim(),
+  };
+  if (!isCompleteVideo(candidate)) return null;
+  if (containsBannedBrandTerm([candidate.name, candidate.description, candidate.thumbnailUrl, candidate.contentUrl].join(" "))) {
+    return null;
+  }
+  return candidate;
 }
 
 /** Pure: one DB row → a public item, or the reason it is excluded. */
@@ -421,7 +460,7 @@ export function toPublicCatalogItem(
     net: netDims,
     crated,
     faqs: parseFaqs(row.faqs),
-    video: null,
+    video: resolvePublicVideo(row, title, description),
     leadTime: {
       minBusinessDays: lead.minBusinessDays,
       maxBusinessDays: lead.maxBusinessDays,
@@ -513,6 +552,7 @@ export async function loadPublicCatalogRows(db: FeedDb = getDb()): Promise<Publi
       galleryImageUrls: ecommerce_listings.gallery_image_urls,
       faqs: ecommerce_listings.storefront_faqs_json,
       videoUrl: ecommerce_listings.product_video_url,
+      productVideoMeta: sql<unknown>`${sku_mappings.attributes} -> 'product_video'`,
       isActive: ecommerce_listings.is_active,
       archivedAt: ecommerce_listings.archived_at,
       wooProductId: sku_mappings.woo_product_id,
@@ -649,6 +689,7 @@ export function buildMerchantXml(
     lines.push(tag("description", item.description));
     lines.push(tag("link", item.link));
     lines.push(tag("g:image_link", item.imageLink));
+    if (isCompleteVideo(item.video)) lines.push(tag("g:video_link", item.video.contentUrl));
     lines.push(tag("g:condition", "new"));
     lines.push(tag("g:availability", "in_stock"));
     lines.push(tag("g:min_handling_time", String(handling.min)));
