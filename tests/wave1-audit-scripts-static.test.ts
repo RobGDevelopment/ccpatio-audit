@@ -25,7 +25,7 @@ describe("Wave 1 read-only audit scripts static guards", () => {
       // No server-only import (unresolvable under Vitest)
       expect(src).not.toMatch(/import\s+["']server-only["']/);
 
-      // No console.log / console.debug / debugger
+      // No console log/debug calls or debugger statements
       expect(src).not.toMatch(/\bconsole\.(log|debug)\s*\(/);
       expect(src).not.toMatch(/\bdebugger\b/);
       expect(src).toContain("process.stdout.write");
