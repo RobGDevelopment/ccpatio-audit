@@ -88,9 +88,9 @@ function extractGuardJs(): string {
 }
 
 describe("v1.8.22 strip-proof", () => {
-  it("ships 1.8.23 (v1.8.22 strip-proof contracts carried forward)", () => {
+  it("ships 1.8.24 (v1.8.22 strip-proof contracts carried forward)", () => {
     expect(HUB_SHIPPING_PLUGIN_VERSION).toBe(EXPECTED_HUB_VERSION);
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.23");
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.24");
   });
 
   it("zero /w3d-viewer/i and zero ASCII controls across ALL inline script/style blocks", () => {

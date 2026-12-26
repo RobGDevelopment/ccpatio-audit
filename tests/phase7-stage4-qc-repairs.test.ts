@@ -263,15 +263,21 @@ function guardJs(): string {
 type Fn = ((...args: unknown[]) => unknown) & { __ccApplyTexGuard?: boolean };
 
 describe("Stage 4 R6 · texture guard never double-wraps", () => {
-  it("a later third-party re-wrap is not wrapped again on the next install tick; dedupe still holds", () => {
+  it("a later third-party re-wrap is not wrapped again on the next install tick; dedupe still holds; applySwatchTexture is left unwrapped", () => {
     const calls: string[] = [];
+    const swatchCalls: string[] = [];
     const intervals: Array<() => void> = [];
     const raf: Array<() => void> = [];
-    const W: { applySwatchTexture: Fn } = {
-      applySwatchTexture: (_v: unknown, url: unknown, slot: unknown) => {
-        calls.push(`${String(slot)}:${String(url)}`);
+    const swatchApply: Fn = (_v: unknown, url: unknown, slot: unknown) => {
+      swatchCalls.push(`${String(slot)}:${String(url)}`);
+      return true;
+    };
+    const W: { applyTexture: Fn; applySwatchTexture: Fn } = {
+      applyTexture: (_m: unknown, url: unknown, mapProp: unknown) => {
+        calls.push(`${String(mapProp)}:${String(url)}`);
         return true;
       },
+      applySwatchTexture: swatchApply,
     };
     const win: Record<string, unknown> = {
       W3DViewer: W,
@@ -281,28 +287,35 @@ describe("Stage 4 R6 · texture guard never double-wraps", () => {
     const doc = { addEventListener: () => undefined };
     const run = new Function("window", "document", "setInterval", "clearInterval", "setTimeout", guardJs());
     run(win, doc, (f: () => void) => intervals.push(f), () => undefined, (f: () => void) => raf.push(f));
-    expect(W.applySwatchTexture.__ccApplyTexGuard).toBe(true);
+    expect(W.applyTexture.__ccApplyTexGuard).toBe(true);
+    expect(W.applySwatchTexture).toBe(swatchApply);
 
     // A theme / legacy guard wraps the (already guarded) function afterwards, without our marker.
-    const inner = W.applySwatchTexture;
+    const inner = W.applyTexture;
     let outerCalls = 0;
     const outer: Fn = function (this: unknown, ...args: unknown[]) {
       outerCalls += 1;
       return inner.apply(this, args);
     };
-    W.applySwatchTexture = outer;
+    W.applyTexture = outer;
     for (let i = 0; i < 5; i++) intervals.forEach((f) => f());
-    expect(W.applySwatchTexture).toBe(outer); // never re-wrapped (before the fix: guard(outer(guard(orig))))
+    expect(W.applyTexture).toBe(outer); // never re-wrapped (before the fix: guard(outer(guard(orig))))
+    expect(W.applySwatchTexture).toBe(swatchApply); // install ticks never wrap the swatch apply
 
+    const material = {};
+    for (let i = 0; i < 4; i++) W.applyTexture(material, "https://x.invalid/a.jpg", "map");
+    expect(outerCalls).toBe(4);
+    expect(calls).toEqual(["map:https://x.invalid/a.jpg"]);
+    W.applyTexture(material, "https://x.invalid/b.jpg", "map");
+    expect(calls).toEqual(["map:https://x.invalid/a.jpg", "map:https://x.invalid/b.jpg"]);
+    raf.splice(0).forEach((f) => f());
+    W.applyTexture(material, "https://x.invalid/a.jpg", "map");
+    expect(calls).toHaveLength(3);
+
+    // Every swatch apply reaches the viewer, even identical ones inside one frame.
     const viewer = {};
     for (let i = 0; i < 4; i++) W.applySwatchTexture(viewer, "https://x.invalid/a.jpg", "cushion");
-    expect(outerCalls).toBe(4);
-    expect(calls).toEqual(["cushion:https://x.invalid/a.jpg"]);
-    W.applySwatchTexture(viewer, "https://x.invalid/b.jpg", "cushion");
-    expect(calls).toEqual(["cushion:https://x.invalid/a.jpg", "cushion:https://x.invalid/b.jpg"]);
-    raf.splice(0).forEach((f) => f());
-    W.applySwatchTexture(viewer, "https://x.invalid/a.jpg", "cushion");
-    expect(calls).toHaveLength(3);
+    expect(swatchCalls).toHaveLength(4);
   });
 
   it("the host marker is non-enumerable when possible and the legacy guard is untouched", () => {

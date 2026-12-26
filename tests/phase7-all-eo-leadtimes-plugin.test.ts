@@ -630,15 +630,16 @@ function phpBalance(code: string): { curly: number; paren: number; square: numbe
 }
 
 describe("Phase 7 · WordPress plugin v1.8.23", () => {
-  it("bumps every version pin to 1.8.23 (build string unchanged)", () => {
-    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.23");
-    expect(HUB_SHIPPING_ASSET_VER).toBe("1.8.23-ux");
-    expect(clientVersion.HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.23");
-    expect(clientVersion.HUB_SHIPPING_ASSET_VER).toBe("1.8.23-ux");
-    expect(php).toContain(" * Version: 1.8.23\n");
-    expect(php).toContain("define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.23' );");
-    expect(php).toContain('content="1.8.23-airgap-a2-ux-polish"');
-    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.8.23");
+  it("bumps every version pin to 1.8.24 (build string unchanged)", () => {
+    expect(HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.24");
+    expect(HUB_SHIPPING_ASSET_VER).toBe("1.8.24-ux");
+    expect(clientVersion.HUB_SHIPPING_PLUGIN_VERSION).toBe("1.8.24");
+    expect(clientVersion.HUB_SHIPPING_ASSET_VER).toBe("1.8.24-ux");
+    expect(php).toContain(" * Version: 1.8.24\n");
+    expect(php).toContain("define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.24' );");
+    expect(php).toContain('content="1.8.24-airgap-a2-ux-polish"');
+    expect(CCPATIO_HUB_SHIPPING_README).toContain("Stable tag: 1.8.24");
+    expect(CCPATIO_HUB_SHIPPING_README).toMatch(/\nv1\.8\.24 \(airgap-a2-ux-polish\): /);
     expect(CCPATIO_HUB_SHIPPING_README).toMatch(/\nv1\.8\.23 \(airgap-a2-ux-polish\): /);
     const zip = buildCcpatioHubShippingZip({ hubUrl: "https://hub.ccpatio.com", sharedSecret: "phase7-test" });
     expect(hubShippingZipContainsPhp(zip)).toBe(true);
@@ -660,17 +661,32 @@ describe("Phase 7 · WordPress plugin v1.8.23", () => {
     expect(block).not.toMatch(/\$\{|`/);
   });
 
-  it("texture guard: 4 identical triggers in one frame apply once; a new texture applies; no double wrap", () => {
+  it("texture guard: 4 identical applyTexture triggers in one frame apply once; a new texture applies; no double wrap; select-then-apply always clears the highlight", () => {
     const js = guardJs();
     expect(js).not.toMatch(/w3d-viewer/i);
     const rafQueue: Array<() => void> = [];
     const calls: string[] = [];
+    const swatchCalls: string[] = [];
+    // PrimeView lifecycle: selectMaterialTarget highlights the shared frame material; only
+    // applySwatchTexture clears it, on every call (including the repeated-texture early return).
+    const frame = { emissive: 0, highlighted: false };
     const W3DViewer = {
+      selectMaterialTarget(_viewer: object, _slot: string) {
+        frame.emissive = 0xd89b2b;
+        frame.highlighted = true;
+      },
       applySwatchTexture(_viewer: object, url: string, slot: string) {
-        calls.push(`${slot}:${url}`);
+        swatchCalls.push(`${slot}:${url}`);
+        frame.emissive = 0;
+        frame.highlighted = false;
+        return true;
+      },
+      applyTexture(_material: object, url: string, mapProp: string) {
+        calls.push(`${mapProp}:${url}`);
         return true;
       },
     };
+    const originalSwatchApply = W3DViewer.applySwatchTexture;
     const win: Record<string, unknown> = {
       W3DViewer,
       requestAnimationFrame: (f: () => void) => rafQueue.push(f),
@@ -680,20 +696,35 @@ describe("Phase 7 · WordPress plugin v1.8.23", () => {
     const run = new Function("window", "document", "setInterval", "clearInterval", "setTimeout", js);
     run(win, doc, () => 0, () => undefined, (f: () => void) => rafQueue.push(f));
     const viewer = {};
-    const W = win.W3DViewer as typeof W3DViewer & { applySwatchTexture: { __ccApplyTexGuard?: boolean } };
-    expect(W.applySwatchTexture.__ccApplyTexGuard).toBe(true);
-    for (let i = 0; i < 4; i++) expect(W.applySwatchTexture(viewer, "https://x.invalid/a.jpg", "Body")).toBe(true);
-    expect(calls).toEqual(["Body:https://x.invalid/a.jpg"]);
-    W.applySwatchTexture(viewer, "https://x.invalid/b.jpg", "Body");
+    const material = {};
+    type Guarded = { __ccApplyTexGuard?: boolean };
+    const W = win.W3DViewer as typeof W3DViewer & { applyTexture: Guarded; applySwatchTexture: Guarded };
+    expect(W.applyTexture.__ccApplyTexGuard).toBe(true);
+    for (let i = 0; i < 4; i++) expect(W.applyTexture(material, "https://x.invalid/a.jpg", "map")).toBe(true);
+    expect(calls).toEqual(["map:https://x.invalid/a.jpg"]);
+    W.applyTexture(material, "https://x.invalid/b.jpg", "map");
     expect(calls).toHaveLength(2);
     rafQueue.splice(0).forEach((f) => f());
-    W.applySwatchTexture(viewer, "https://x.invalid/a.jpg", "Body");
+    W.applyTexture(material, "https://x.invalid/a.jpg", "map");
     expect(calls).toHaveLength(3);
+    // applySwatchTexture is never wrapped: the click + change pair of one pick, in one frame,
+    // reaches the viewer twice and the frame ends un-highlighted.
+    expect(W.applySwatchTexture).toBe(originalSwatchApply);
+    expect(W.applySwatchTexture.__ccApplyTexGuard).toBeUndefined();
+    for (let i = 0; i < 2; i++) {
+      W.selectMaterialTarget(viewer, "frame");
+      expect(frame.highlighted).toBe(true);
+      expect(W.applySwatchTexture(viewer, "https://x.invalid/a.jpg", "frame")).toBe(true);
+      expect(frame.highlighted).toBe(false);
+    }
+    expect(swatchCalls).toEqual(["frame:https://x.invalid/a.jpg", "frame:https://x.invalid/a.jpg"]);
+    expect(frame.emissive).toBe(0);
     // A second emission of the script (or a re-install) never double-wraps.
-    const wrapped = W.applySwatchTexture;
+    const wrapped = W.applyTexture;
     delete win.__ccApplyTexGuardV1823;
     run(win, doc, () => 0, () => undefined, (f: () => void) => rafQueue.push(f));
-    expect(W.applySwatchTexture).toBe(wrapped);
+    expect(W.applyTexture).toBe(wrapped);
+    expect(W.applySwatchTexture).toBe(originalSwatchApply);
   });
 
   it("JSON-LD bridge: default OFF, 2.5s timeout, 1h transient, validated + hex-escaped, fail-silent", () => {
