@@ -27,6 +27,8 @@ const h = vi.hoisted(() => ({
   provisionCalls: [] as Array<Record<string, unknown>>,
   w3dPushCalls: [] as Array<Record<string, unknown>>,
   realActions: false,
+  /** The Hub's saved Woo connection (null: none saved, env WOOCOMMERCE_URL is used). */
+  savedWoo: null as null | { baseUrl: string; consumerKey: string; consumerSecret: string },
 }));
 
 // Mirrors the real upgrade contract: `base` unless a verified Staff Sign-In identity passes.
@@ -62,7 +64,7 @@ vi.mock("@/server/ecommerce/portal-route-auth", () => ({
 vi.mock("@/server/woocommerce/woo-credentials-store", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/server/woocommerce/woo-credentials-store")>()),
   hydrateWooConnectionFromDb: vi.fn(async () => undefined),
-  getCachedWooCredentialsOverride: vi.fn(() => null),
+  getCachedWooCredentialsOverride: vi.fn(() => h.savedWoo),
 }));
 
 vi.mock("@/server/db/client", () => {
@@ -322,6 +324,7 @@ beforeEach(() => {
   h.provisionCalls = [];
   h.w3dPushCalls = [];
   h.realActions = false;
+  h.savedWoo = null;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL) => {
@@ -370,7 +373,11 @@ describe("the live-push rule", () => {
   it("inside the GHL embed only a verified Staff Sign-In for the list opens Production", async () => {
     expect(await resolveLiveCatalogPushAccess(EMBED)).toEqual({ allowed: false, via: null });
     h.staff = { email: KIAN, name: "QA", ghl_role: null };
-    expect(await resolveLiveCatalogPushAccess(EMBED)).toEqual({ allowed: false, via: null });
+    // Still denied; the flag only words the refusal for a named person off the list.
+    expect(await resolveLiveCatalogPushAccess(EMBED)).toEqual({ allowed: false, via: null, namedStaffSignIn: true });
+    expect(liveCatalogPushDeniedMessage(EMBED, { access: await resolveLiveCatalogPushAccess(EMBED) })).toBe(
+      LIVE_PUSH_ALLOWLIST_DENIED_MESSAGE,
+    );
     for (const email of [ROB, MIA, YARDI[0]!]) {
       h.staff = { email, name: "QA", ghl_role: null };
       expect(await resolveLiveCatalogPushAccess(EMBED)).toEqual({ allowed: true, via: "staff_sign_in" });
@@ -532,6 +539,17 @@ describe("POST /api/ecommerce/woo-sync", () => {
     }
   });
 
+  it("GHL embed with a verified Staff Sign-In for Kian: 403 with the allowlist message, not the Staff Sign-In request", async () => {
+    goLive();
+    signIn(EMBED, { embedSession: true });
+    h.staff = { email: KIAN, name: "QA Staff Sign-In", ghl_role: null };
+    const res = await wooSyncPost(jsonPost(SYNC_URL, LIVE_SKU_BODY));
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ ok: false, error: "live_push_not_allowed", message: LIVE_PUSH_ALLOWLIST_DENIED_MESSAGE });
+    expect(h.stagingPushCalls).toHaveLength(0);
+    expectNoSideEffects();
+  });
+
   it("a partner handoff link carrying Rob's address stays Staging-only", async () => {
     goLive();
     signIn(hub(ROB, "partner_ecommerce"), { partner: true });
@@ -673,6 +691,14 @@ describe("master-catalog push actions", () => {
     expect(h.dbCalls).toBeGreaterThan(0);
   });
 
+  it("pushSkuToWoo · the GHL embed with Kian's verified Staff Sign-In gets the allowlist message", async () => {
+    h.session = EMBED;
+    h.staff = { email: KIAN, name: "QA", ghl_role: null };
+    goLive();
+    expect(await pushSkuToWoo("FIN-QA-SKU", "qa-embed-token")).toEqual({ ok: false, error: LIVE_PUSH_ALLOWLIST_DENIED_MESSAGE });
+    expectNoSideEffects();
+  });
+
   it.each(DENIED)("syncApprovedToWoo · %s is refused once, before any Woo I/O", async (_label, session, expected) => {
     h.session = session;
     goLive();
@@ -786,6 +812,33 @@ describe("lead-time and quarantine actions", () => {
     expect(h.dbCalls).toBeGreaterThan(0);
   });
 
+  const saved = (baseUrl: string) => ({ baseUrl, consumerKey: "ck_qa_saved", consumerSecret: "cs_qa_saved" });
+
+  it.each([
+    ["saved connection Staging, env (publish lane) Production", STAGING_WOO, PROD_WOO],
+    ["saved connection Production, env (publish lane) Staging", PROD_WOO, STAGING_WOO],
+    ["saved connection Staging, env (publish lane) unset", STAGING_WOO, ""],
+  ])("approveIntake with Sync to WooCommerce · Paula is refused when %s", async (_label, savedHost, envHost) => {
+    h.session = hub(PAULA);
+    h.savedWoo = saved(savedHost);
+    process.env.WOOCOMMERCE_URL = envHost;
+    expect(await approveIntake("qa-export", enrichment(true))).toEqual({
+      ok: false,
+      error: liveCatalogApprovalSyncDeniedMessage(),
+      code: "forbidden",
+    });
+    expectNoSideEffects();
+  });
+
+  it("approveIntake with Sync to WooCommerce · Paula passes the gate only when both hosts are verified Staging", async () => {
+    h.session = hub(PAULA);
+    h.savedWoo = saved(STAGING_WOO);
+    useWooHost(STAGING_WOO);
+    const r = await approveIntake("qa-export", enrichment(true)).catch(() => ({ ok: false, code: "thrown" }));
+    expect("code" in r ? r.code : null).not.toBe("forbidden");
+    expect(h.dbCalls).toBeGreaterThan(0);
+  });
+
   it("approveIntake with Sync to WooCommerce · Rob is not refused; Paula is not refused on Staging", async () => {
     h.session = hub(ROB);
     const rob = await approveIntake("qa-export", enrichment(true)).catch(() => ({ ok: false, code: "thrown" }));
@@ -827,5 +880,88 @@ describe("pushParentToWoo backstop", () => {
     expect(await liveCatalogPushBlockReason(hub(KIAN), { targetHost: PROD_WOO })).toBe(LIVE_PUSH_ALLOWLIST_DENIED_MESSAGE);
     expect(await liveCatalogPushBlockReason(hub(KIAN), { targetHost: null })).toBe(LIVE_PUSH_ALLOWLIST_DENIED_MESSAGE);
     expect(await liveCatalogPushBlockReason(hub(ROB), { targetHost: PROD_WOO })).toBeNull();
+  });
+});
+
+// ── 6. The approved-product publish lane (runs last: it resets the module registry) ─────────
+describe("publishToWooCommerce with the approver from the product.approved event", () => {
+  async function runPublish(options?: { approver?: { email: string | null } }) {
+    vi.resetModules();
+    const upsertWoo = vi.fn().mockResolvedValue({ externalId: "woo-1" });
+    const upsertChannelSync = vi.fn().mockResolvedValue(undefined);
+    vi.doMock("@/lib/woocommerce-catalog", async (importOriginal) => ({
+      ...(await importOriginal<typeof import("@/lib/woocommerce-catalog")>()),
+      upsertWooCommerceProduct: upsertWoo,
+    }));
+    vi.doMock("@/mappers/woocommerce", () => ({
+      mapFinishedGoodToWooCommerce: () => ({ skip: false, payload: { sku: "FIN-QA-MDM", name: "QA" } }),
+    }));
+    vi.doMock("@/server/mdm/channel-sync", () => ({
+      channelSyncIsCurrent: () => false,
+      getChannelSyncRow: async () => null,
+      hashChannelPayload: () => "a".repeat(64),
+      upsertChannelSync,
+    }));
+    const { publishToWooCommerce } = await import("@/server/mdm/publish-channels");
+    const graph = { rootSku: "fin-qa-mdm", commerce: {} } as unknown as Parameters<typeof publishToWooCommerce>[0];
+    const result = await publishToWooCommerce(graph, options);
+    vi.doUnmock("@/lib/woocommerce-catalog");
+    vi.doUnmock("@/mappers/woocommerce");
+    vi.doUnmock("@/server/mdm/channel-sync");
+    return { result, upsertWoo, upsertChannelSync };
+  }
+
+  it("an approver off the list with env on Production: skipped, zero Woo writes, zero channel_sync rows", async () => {
+    goLive();
+    const { result, upsertWoo, upsertChannelSync } = await runPublish({ approver: { email: KIAN } });
+    expect(result).toEqual({ skipped: true, externalId: null });
+    expect(upsertWoo).not.toHaveBeenCalled();
+    expect(upsertChannelSync).not.toHaveBeenCalled();
+  });
+
+  it("a saved Staging connection does not open the lane while env is Production", async () => {
+    goLive();
+    h.savedWoo = { baseUrl: STAGING_WOO, consumerKey: "ck_qa_saved", consumerSecret: "cs_qa_saved" };
+    const { upsertWoo } = await runPublish({ approver: { email: PAULA } });
+    expect(upsertWoo).not.toHaveBeenCalled();
+  });
+
+  it("an event without an approver is treated as off the list", async () => {
+    goLive();
+    const { upsertWoo } = await runPublish({ approver: { email: null } });
+    expect(upsertWoo).not.toHaveBeenCalled();
+  });
+
+  it("an approver off the list publishes when env is a verified Staging host", async () => {
+    goLive();
+    useWooHost(STAGING_WOO);
+    const { upsertWoo, upsertChannelSync } = await runPublish({ approver: { email: KIAN } });
+    expect(upsertWoo).toHaveBeenCalledTimes(1);
+    expect(upsertChannelSync).toHaveBeenCalledWith(expect.objectContaining({ status: "success" }));
+  });
+
+  it.each([
+    ["Rob", () => ROB],
+    ["Mia", () => MIA],
+    ["Yardi", () => YARDI[0]!],
+  ])("%s publishes to Production", async (_label, email) => {
+    goLive();
+    const { upsertWoo } = await runPublish({ approver: { email: email() } });
+    expect(upsertWoo).toHaveBeenCalledTimes(1);
+  });
+
+  it("Practice still answers first for everyone", async () => {
+    const { upsertWoo, upsertChannelSync } = await runPublish({ approver: { email: ROB } });
+    expect(upsertWoo).not.toHaveBeenCalled();
+    expect(upsertChannelSync).not.toHaveBeenCalled();
+  });
+
+  it("the Inngest function forwards the approver recorded at approval", () => {
+    expect(read("src/inngest/functions.ts")).toContain(
+      'email: typeof event.data.approvedBy === "string" ? event.data.approvedBy : null,',
+    );
+    const quarantine = read("src/app/admin/quarantine/actions.ts");
+    expect(quarantine).toContain("approvedBy: approverSession?.email ?? operator.email,");
+    expect(quarantine).toContain("targetHosts: [resolveWooCatalogPublishBaseUrl(), await resolveActiveWooHost()],");
   });
 });

@@ -3732,7 +3732,8 @@ export async function pushSkuToWoo(
   // here before any Woo I/O unless the active store is a verified Staging host, and flagged to
   // pushParentToWoo so the write path refuses Production on its own as well.
   let partnerActor = false;
-  if (!(await resolveLiveCatalogPushAccess(session)).allowed) {
+  const liveAccess = await resolveLiveCatalogPushAccess(session);
+  if (!liveAccess.allowed) {
     partnerActor = true;
     try {
       const { hydrateWooConnectionFromDb } = await import(
@@ -3750,7 +3751,7 @@ export async function pushSkuToWoo(
     if (blockReason) {
       return {
         ok: false as const,
-        error: liveCatalogPushDeniedMessage(session),
+        error: liveCatalogPushDeniedMessage(session, { access: liveAccess }),
       };
     }
   }
@@ -3836,7 +3837,7 @@ export async function pushSkuToWoo(
     }
     if (error instanceof Error && error.name === "PartnerProductionWriteError") {
       // A refused Production write is not a sync failure: no writeback, no failed row.
-      return { ok: false as const, error: liveCatalogPushDeniedMessage(session) };
+      return { ok: false as const, error: liveCatalogPushDeniedMessage(session, { access: liveAccess }) };
     }
     await writebackWooProductIds({
       childSkus: built.childSkus,
@@ -8291,7 +8292,9 @@ export async function runPortalStagingPush(input: {
     if (blockReason) {
       return {
         ok: false,
-        error: sanitizeSyncPortalError(liveCatalogPushDeniedMessage(session, { partner: true })),
+        error: sanitizeSyncPortalError(
+          liveCatalogPushDeniedMessage(session, { partner: true, access: liveAccess }),
+        ),
       };
     }
   } else if (!liveAccess.allowed && mutationMode === "live") {

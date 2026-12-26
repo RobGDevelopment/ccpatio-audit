@@ -26,6 +26,14 @@ export class WooCommerceApiError extends Error {
   }
 }
 
+/**
+ * The store this helper writes to: env `WOOCOMMERCE_URL` only (the saved Hub connection is not
+ * used here). Null when unset. Exported so callers can gate on the host the write really reaches.
+ */
+export function resolveWooCatalogPublishBaseUrl(env: NodeJS.Dict<string> = process.env): string | null {
+  return env.WOOCOMMERCE_URL?.trim().replace(/\/$/, "") || null;
+}
+
 function resolveWooConfig(): { baseUrl: string; authHeader: string } {
   const baseUrl = process.env.WOOCOMMERCE_URL?.trim().replace(/\/$/, "");
   const key = process.env.WOOCOMMERCE_CONSUMER_KEY?.trim();

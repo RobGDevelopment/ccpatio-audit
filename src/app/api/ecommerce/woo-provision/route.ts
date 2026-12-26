@@ -71,7 +71,7 @@ export async function POST(request: Request) {
           {
             ok: false,
             error: partner ? "partner_staging_only" : "live_push_not_allowed",
-            message: liveCatalogPushDeniedMessage(liveActor.session, { partner }),
+            message: liveCatalogPushDeniedMessage(liveActor.session, { partner, access: liveActor }),
           },
           { status: 403, headers: { "Cache-Control": "no-store" } },
         );

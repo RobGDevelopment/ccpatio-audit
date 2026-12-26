@@ -548,7 +548,11 @@ export const publishApprovedProduct = inngest.createFunction(
         const { publishToWooCommerce } = await import(
           "@/server/mdm/publish-channels"
         );
-        return publishToWooCommerce(graph);
+        return publishToWooCommerce(graph, {
+          approver: {
+            email: typeof event.data.approvedBy === "string" ? event.data.approvedBy : null,
+          },
+        });
       }),
       step.run("publish-clover", async () => {
         const { publishToClover } = await import(

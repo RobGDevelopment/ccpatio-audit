@@ -246,6 +246,14 @@ export async function publishToKatana(
 
 export async function publishToWooCommerce(
   graph: HubProductGraph,
+  options?: {
+    /**
+     * The person who approved the product (from the product.approved event). When given, a live
+     * write needs that person on the live-push allowlist, or env WOOCOMMERCE_URL (the store this
+     * lane writes to) must be a verified Staging host. A missing email is treated as off the list.
+     */
+    approver?: { email: string | null };
+  },
 ): Promise<{ skipped: boolean; externalId: string | null }> {
   const globalSku = graph.rootSku.toUpperCase();
   const mapped = mapFinishedGoodToWooCommerce(graph.commerce);
@@ -285,6 +293,17 @@ export async function publishToWooCommerce(
       payloadHash,
     });
     return { skipped: true, externalId: "skipped" };
+  }
+
+  if (options?.approver) {
+    const { isLiveCatalogWriteAllowedFor } = await import("@/server/ecommerce/live-push-trust");
+    const { resolveWooCatalogPublishBaseUrl } = await import("@/lib/woocommerce-catalog");
+    if (!isLiveCatalogWriteAllowedFor(options.approver, resolveWooCatalogPublishBaseUrl())) {
+      // Refused before any Woo I/O and without a channel_sync row, so a later allowed publish
+      // still sees this SKU as unpublished.
+      logStructured("warn", "woo-catalog-live-push-denied", { globalSku });
+      return { skipped: true, externalId: existing?.external_id ?? null };
+    }
   }
 
   try {

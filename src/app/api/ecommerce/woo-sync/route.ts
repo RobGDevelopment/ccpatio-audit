@@ -93,7 +93,7 @@ export async function POST(request: Request) {
         {
           ok: false,
           error: partner ? "partner_live_push_denied" : "live_push_not_allowed",
-          message: liveCatalogPushDeniedMessage(liveActor.session, { partner }),
+          message: liveCatalogPushDeniedMessage(liveActor.session, { partner, access: liveActor }),
         },
         { status: 403 },
       );

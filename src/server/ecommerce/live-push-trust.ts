@@ -116,7 +116,19 @@ export function sessionCanApproveCatalog(session: LivePushSessionLike): boolean 
 export type LiveCatalogPushAccess = {
   allowed: boolean;
   via: "session" | "staff_sign_in" | null;
+  /**
+   * Set (true) only on a denial where the anonymous GHL window carries a verified Staff Sign-In
+   * for a named person who is not on the list, so the refusal names the list instead of asking
+   * them to sign in again.
+   */
+  namedStaffSignIn?: true;
 };
+
+/** A verified, named person (not the anonymous embed principal and not a partner claim). */
+function isNamedIdentity(s: { email?: string | null; ghl_role?: string | null }): boolean {
+  const email = normalizeEmail(s.email);
+  return Boolean(email) && email !== GHL_EMBED_PRINCIPAL_EMAIL && (s.ghl_role ?? "").trim() !== "partner_ecommerce";
+}
 
 /**
  * The rule plus the verified Staff Sign-In upgrade, so Rob, Mia and Yardi can push from inside
@@ -139,6 +151,13 @@ export async function resolveLiveCatalogPushAccess(
     if (upgraded && upgraded !== base && isLiveCatalogPushAllowed(upgraded)) {
       return { allowed: true, via: "staff_sign_in" };
     }
+    if (!isNamedIdentity(base)) {
+      // Only to word the refusal: is a named person (off the list) signed in to this window?
+      const named = await upgradeToVerifiedCatalogApprover(base, isNamedIdentity);
+      if (named && named !== base && isNamedIdentity(named)) {
+        return { allowed: false, via: null, namedStaffSignIn: true };
+      }
+    }
   } catch {
     // Fail closed: a staff-token / roster lookup error never grants a live push.
   }
@@ -148,14 +167,16 @@ export async function resolveLiveCatalogPushAccess(
 /** Plain-English refusal shown when a Production push is denied. */
 export function liveCatalogPushDeniedMessage(
   session: { email?: string | null; ghl_role?: string | null } | null | undefined,
-  opts: { partner?: boolean } = {},
+  opts: { partner?: boolean; access?: LiveCatalogPushAccess } = {},
   env: NodeJS.Dict<string> = process.env,
 ): string {
   const email = normalizeEmail(session?.email);
   if ((session?.ghl_role ?? "").trim() === "partner_ecommerce" || (opts.partner === true && !email)) {
     return PARTNER_LIVE_PUSH_DENIED_MESSAGE;
   }
-  if (!email || email === GHL_EMBED_PRINCIPAL_EMAIL) return LIVE_PUSH_STAFF_SIGN_IN_MESSAGE;
+  if ((!email || email === GHL_EMBED_PRINCIPAL_EMAIL) && opts.access?.namedStaffSignIn !== true) {
+    return LIVE_PUSH_STAFF_SIGN_IN_MESSAGE;
+  }
   return parseLiveCatalogPushAllowlist(env[LIVE_CATALOG_PUSH_ALLOWLIST_ENV])
     ? LIVE_PUSH_CUSTOM_LIST_DENIED_MESSAGE
     : LIVE_PUSH_ALLOWLIST_DENIED_MESSAGE;
@@ -170,6 +191,19 @@ export function liveCatalogApprovalSyncDeniedMessage(env: NodeJS.Dict<string> = 
     ? "the approved live-push list"
     : "Rob, Mia and Yardi";
   return `This product was not approved. Approving with Sync to WooCommerce publishes it to the live website, and live website pushes are limited to ${who}. Untick Sync to WooCommerce to approve it in the Hub only, or ask an approved operator to approve it.`;
+}
+
+/**
+ * Pure check for a write that runs without a request (the approved-product publish lane):
+ * the recorded approver is on the list, or the host the write reaches is a verified Staging host.
+ */
+export function isLiveCatalogWriteAllowedFor(
+  approver: { email?: string | null; ghl_role?: string | null } | null | undefined,
+  targetHost: string | null | undefined,
+  env: NodeJS.Dict<string> = process.env,
+): boolean {
+  if (isLiveCatalogPushAllowed(approver, env)) return true;
+  return partnerWooWriteBlockReason({ activeHost: targetHost, requireVerifiedStaging: true }) === null;
 }
 
 /** Active Woo store host after the DB credential override is applied, or null when unconfigured. */
@@ -193,20 +227,28 @@ export async function liveCatalogPushBlockReason(
   session: LivePushSessionLike | null | undefined,
   opts: {
     targetHost?: string | null;
+    /** Every host the write may reach; each must be a verified Staging host. Overrides targetHost. */
+    targetHosts?: readonly (string | null)[];
     selectedDestination?: WooTargetEnvironment | string | null;
     partner?: boolean;
     /** Already-resolved access for this session, to skip a second Staff Sign-In lookup. */
     access?: LiveCatalogPushAccess;
   } = {},
 ): Promise<string | null> {
-  if ((opts.access ?? (await resolveLiveCatalogPushAccess(session))).allowed) return null;
-  const targetHost = opts.targetHost !== undefined ? opts.targetHost : await resolveActiveWooHost();
-  const blocked = partnerWooWriteBlockReason({
-    activeHost: targetHost,
-    selectedDestination: opts.selectedDestination ?? null,
-    requireVerifiedStaging: true,
-  });
-  return blocked ? liveCatalogPushDeniedMessage(session, { partner: opts.partner }) : null;
+  const access = opts.access ?? (await resolveLiveCatalogPushAccess(session));
+  if (access.allowed) return null;
+  const targetHosts =
+    opts.targetHosts ?? [opts.targetHost !== undefined ? opts.targetHost : await resolveActiveWooHost()];
+  const blocked =
+    targetHosts.length === 0 ||
+    targetHosts.some((activeHost) =>
+      partnerWooWriteBlockReason({
+        activeHost,
+        selectedDestination: opts.selectedDestination ?? null,
+        requireVerifiedStaging: true,
+      }),
+    );
+  return blocked ? liveCatalogPushDeniedMessage(session, { partner: opts.partner, access }) : null;
 }
 
 /**
@@ -218,6 +260,7 @@ export async function resolveLiveCatalogPushActor(embedToken: string | null | un
   partner: boolean;
   allowed: boolean;
   via: LiveCatalogPushAccess["via"];
+  namedStaffSignIn?: true;
 }> {
   const session = await getPimSession(embedToken ?? undefined);
   if (!session) return { session: null, partner: false, allowed: false, via: null };

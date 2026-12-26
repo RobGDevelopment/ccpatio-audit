@@ -686,12 +686,33 @@ describe("Phase 5.1 · /api/ecommerce/woo-sync push RBAC", () => {
     expect(h.stagingPushCalls).toHaveLength(0);
   });
 
+  // The store host is pinned in every case (the afterEach restores it), so the result never
+  // depends on a host supplied by a local env file.
   it.each([
-    ["internal catalog approver", { email: INTERNAL_APPROVER, isPartner: false }],
-    // Stage 4 R1: partner sessions are covered (live store vs Staging) in the R1 suite below.
-    ["GHL iframe principal", { email: GHL_EMBED_PRINCIPAL_EMAIL, isPartner: false, embedSession: true }],
-  ])("%s passes auth: 423 in Practice Mode, then pushes when both flags are live", async (_label, who) => {
+    // Partner sessions are covered (live store vs Staging) in the allowlist suite below.
+    [
+      "verified internal catalog approver on the live-push list, PRODUCTION store",
+      { email: INTERNAL_APPROVER, isPartner: false },
+      { email: INTERNAL_APPROVER, name: "QA", ghl_role: null },
+      "production",
+    ],
+    [
+      "GHL iframe principal, verified STAGING store",
+      { email: GHL_EMBED_PRINCIPAL_EMAIL, isPartner: false, embedSession: true },
+      { email: GHL_EMBED_PRINCIPAL_EMAIL, name: "GHL Embed", ghl_role: null },
+      "staging",
+    ],
+  ] as Array<
+    [
+      string,
+      { email: string; isPartner: boolean; embedSession?: boolean },
+      { email: string; name: string; ghl_role: null },
+      "production" | "staging",
+    ]
+  >)("%s passes auth: 423 in Practice Mode, then pushes when both flags are live", async (_label, who, session, host) => {
+    useWooHost(host === "production" ? PROD_WOO : STAGING_WOO);
     h.actor = { ok: true, name: "QA", embedToken: "qa-embed-token", ...who };
+    h.session = { ...session };
     const practice = await wooSyncPost(jsonPost(SYNC_URL, body));
     expect(practice.status).toBe(423);
     expect(h.stagingPushCalls).toHaveLength(0);
@@ -712,6 +733,26 @@ describe("Phase 5.1 · /api/ecommerce/woo-sync push RBAC", () => {
     const legacy = await wooSyncPost(jsonPost(SYNC_URL, { skus: ["FIN-QA-SKU"] }));
     expect(legacy.status).toBe(200);
     expect(h.syncApprovedCalls.at(-1)).toEqual([["FIN-QA-SKU"], "qa-embed-token"]);
+  });
+
+  it("GHL iframe principal without Staff Sign-In on the PRODUCTION store: 423 in Practice, then 403 with the Staff Sign-In message and no push", async () => {
+    useWooHost(PROD_WOO);
+    h.actor = { ok: true, name: "QA", embedToken: "qa-embed-token", email: GHL_EMBED_PRINCIPAL_EMAIL, isPartner: false, embedSession: true };
+    h.session = { email: GHL_EMBED_PRINCIPAL_EMAIL, name: "GHL Embed", ghl_role: null };
+    expect((await wooSyncPost(jsonPost(SYNC_URL, body))).status).toBe(423);
+    process.env.CATALOG_PUBLISH_MODE = "live";
+    process.env.WOO_CATALOG_PUBLISH_MODE = "live";
+    for (const payload of [body, { skus: ["FIN-QA-SKU"] }]) {
+      const denied = await wooSyncPost(jsonPost(SYNC_URL, payload));
+      expect(denied.status).toBe(403);
+      expect(await denied.json()).toEqual({
+        ok: false,
+        error: "live_push_not_allowed",
+        message: LIVE_PUSH_STAFF_SIGN_IN_MESSAGE,
+      });
+    }
+    expect(h.stagingPushCalls).toHaveLength(0);
+    expect(h.syncApprovedCalls).toHaveLength(0);
   });
 
   it("/m stays internal-only (no partner role in the /m staff gate)", () => {
@@ -910,7 +951,12 @@ describe("Live-push allowlist · only Rob, Mia and Yardi push approved updates t
     expect(isLiveCatalogPushAllowed(null)).toBe(false);
     const offListPartnerApprover = PRIMEVIEW_APPROVERS.find((e) => !onLiveList(e))!;
     h.staff = { email: offListPartnerApprover, name: "QA", ghl_role: null };
-    expect(await resolveLiveCatalogPushAccess({ ...PARTNER_SESSION })).toEqual({ allowed: false, via: null });
+    // Denied; the flag only words the refusal (a named person off the list is signed in).
+    expect(await resolveLiveCatalogPushAccess({ ...PARTNER_SESSION })).toEqual({
+      allowed: false,
+      via: null,
+      namedStaffSignIn: true,
+    });
     h.staff = { email: PARTNER_APPROVER, name: "QA", ghl_role: null };
     expect(await resolveLiveCatalogPushAccess({ ...PARTNER_SESSION })).toEqual({ allowed: true, via: "staff_sign_in" });
     h.staff = { email: "qa-floor@ccpatio.invalid", name: "QA", ghl_role: null };
@@ -920,7 +966,7 @@ describe("Live-push allowlist · only Rob, Mia and Yardi push approved updates t
   it("pushSkuToWoo and runPortalStagingPush use the shared live-push allowlist (no bare isTrustedLivePushSession gate)", () => {
     const actions = read("src/app/embed/admin/master-catalog/actions.ts");
     expect(actions).toContain('} from "@/server/ecommerce/live-push-trust";');
-    expect(actions).toContain("if (!(await resolveLiveCatalogPushAccess(session)).allowed) {");
+    expect(actions).toContain("const liveAccess = await resolveLiveCatalogPushAccess(session);\n  if (!liveAccess.allowed) {");
     expect(actions).toContain("const isPartnerCaller = partnerFlag && !liveAccess.allowed;");
     expect(actions).not.toMatch(/!isTrustedLivePushSession\(session\)/);
     const route = read("src/app/api/ecommerce/woo-sync/route.ts");

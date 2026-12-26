@@ -11,7 +11,9 @@ import { getPimSession, logPimAudit, resolvePimOperator } from "@/lib/pim-audit"
 import {
   liveCatalogApprovalSyncDeniedMessage,
   liveCatalogPushBlockReason,
+  resolveActiveWooHost,
 } from "@/server/ecommerce/live-push-trust";
+import { resolveWooCatalogPublishBaseUrl } from "@/lib/woocommerce-catalog";
 import {
   AdminPriceGuardError,
   hasPriceValueChanged,
@@ -120,8 +122,14 @@ export async function approveIntake(
   // Approving with "Sync to WooCommerce" queues a live product write (the product.approved
   // publish lane). Limited to the live-push allowlist (Rob, Mia, Yardi) unless the active store
   // is a verified Staging host; approving without the website sync is unchanged for everyone.
-  if (enriched.syncToWoo && (await liveCatalogPushBlockReason(await getPimSession()))) {
-    return { ok: false, error: liveCatalogApprovalSyncDeniedMessage(), code: "forbidden" };
+  // The publish lane writes to env WOOCOMMERCE_URL, while the Hub may hold a different saved
+  // connection, so both hosts must be verified Staging for a caller off the list.
+  const approverSession = await getPimSession();
+  if (enriched.syncToWoo) {
+    const liveBlock = await liveCatalogPushBlockReason(approverSession, {
+      targetHosts: [resolveWooCatalogPublishBaseUrl(), await resolveActiveWooHost()],
+    });
+    if (liveBlock) return { ok: false, error: liveCatalogApprovalSyncDeniedMessage(), code: "forbidden" };
   }
 
   const db = getDb();
@@ -422,6 +430,8 @@ export async function approveIntake(
     data: {
       globalSku: canonicalSku,
       exportId,
+      // The publish lane re-checks the live-push allowlist against this signed-in approver.
+      approvedBy: approverSession?.email ?? operator.email,
     },
     id: `product-approved-${exportId}`,
   });
