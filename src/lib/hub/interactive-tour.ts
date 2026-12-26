@@ -1,5 +1,5 @@
 /**
- * Phase 8 — "✨ Walk Me Through" interactive guided tour copy (pure, client-safe).
+ * "Walk Me Through" interactive guided tour copy (pure, client-safe).
  *
  * Seven coach cards. Each says what the tool does, who uses it, shows a live status line built
  * from the catalog that is already loaded, and names where "Take Me There" goes. Copy says

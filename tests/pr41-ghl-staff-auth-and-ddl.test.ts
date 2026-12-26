@@ -152,7 +152,7 @@ describe("PR #41 — schema / migration / package contracts", () => {
     expect(pkg.devDependencies.sharp).toBeUndefined();
   });
 
-  it("exposes optional Gemini / Liz env without requiring the key", () => {
+  it("exposes optional vision model / Liz env without requiring the key", () => {
     const parsed = coreEnvSchema.parse({
       POSTGRES_URL: "postgresql://postgres:postgres@127.0.0.1:5432/postgres",
     });
@@ -162,10 +162,10 @@ describe("PR #41 — schema / migration / package contracts", () => {
     const withLiz = coreEnvSchema.parse({
       POSTGRES_URL: "postgresql://postgres:postgres@127.0.0.1:5432/postgres",
       GOOGLE_GENERATIVE_AI_API_KEY: "test-key",
-      LIZ_MODEL: "gemini-2.5-flash",
+      LIZ_MODEL: "gemini-2.5-flash", // hygiene-allow
     });
     expect(withLiz.GOOGLE_GENERATIVE_AI_API_KEY).toBe("test-key");
-    expect(withLiz.LIZ_MODEL).toBe("gemini-2.5-flash");
+    expect(withLiz.LIZ_MODEL).toBe("gemini-2.5-flash"); // hygiene-allow
   });
 
   it("wires staff API routes + Staff Identity pill next to Stack Health", () => {

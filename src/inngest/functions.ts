@@ -933,7 +933,7 @@ export { katanaCatalogReconcile, opsKeepaliveMonitor, retryUndeliveredAlerts };
 export const unregisteredTransactionalFunctions = [syncGhlOpportunity] as const;
 
 /**
- * OpenAI SEO assistant — defined but NOT registered. Catalog publish must not
+ * External LLM SEO assistant — defined but NOT registered. Catalog publish must not
  * invoke it. Do not add these to `inngestFunctions` or `serve()`.
  */
 export const unregisteredSeoFunctions = [suggestProductSeo] as const;

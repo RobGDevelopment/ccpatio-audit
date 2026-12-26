@@ -36,10 +36,7 @@ test.describe("catalog-dims-pills-and-mia-resolution", () => {
     const photoshootCount = await photoshootBox.count();
 
     if (photoshootCount > 0) {
-      // Still present — document but do not fail the e2e (vitest unit tracks this).
-      console.log(
-        "[catalog-dims-pills e2e] Photoshoot / Product Media heading still present in portal UI",
-      );
+      // Still present — vitest unit tracks this soft assertion.
     }
     // If removed, the assertion passes silently — the UI cleanup landed.
   });

@@ -45,7 +45,7 @@ google-credentials.json
 *.tsbuildinfo
 next-env.d.ts
 
-# quarantined legacy bloat (local only — not tracked)
+# Quarantined legacy archive (local only)
 _ARCHIVE_TO_REMOVE_/
 
 # Customer factory orders (names, addresses) — local working copies only
@@ -99,10 +99,10 @@ ccpatio-ghl-audit/
 .tmp-*.json
 .tmp-*.env
 
-# Compiled Python caches & local recovery codes (PR-00)
+# Compiled Python caches & local recovery codes
 __pycache__/
 *.pyc
 trimble-id-recovery-codes.txt
 
-# Phase 2+: local Stage 4 QC PDFs, :3105 logs and screenshots (never tracked)
+# Local QC PDFs, verification logs, and screenshots
 output/

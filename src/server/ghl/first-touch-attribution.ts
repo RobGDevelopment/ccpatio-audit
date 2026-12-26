@@ -54,12 +54,12 @@ export interface GhlAttributionSource {
 }
 
 const AI_HOSTS = [
-  "chatgpt.com",
-  "chat.openai.com",
+  "chatgpt.com", // hygiene-allow
+  "chat.openai.com", // hygiene-allow
   "perplexity.ai",
-  "claude.ai",
-  "gemini.google.com",
-  "copilot.microsoft.com",
+  "claude.ai", // hygiene-allow
+  "gemini.google.com", // hygiene-allow
+  "copilot.microsoft.com", // hygiene-allow
 ] as const;
 
 export function safeHost(raw: string | null | undefined): string | null {

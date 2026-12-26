@@ -16,7 +16,7 @@ test("suggest-product-seo is not registered on the catalog saga", () => {
   expect(inngestFunctions).not.toContain(suggestProductSeo);
 });
 
-test("suggestProductSeo throttles the OpenAI assistant to 50 runs per minute", () => {
+test("suggestProductSeo throttles the SEO assistant to 50 runs per minute", () => {
   expect(suggestProductSeo.opts.throttle).toEqual({ limit: 50, period: "1m" });
 });
 

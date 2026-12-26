@@ -62,7 +62,7 @@ export const coreEnvSchema = z.object({
   SUPABASE_SECRET_KEY: z.string().optional(),
   SUPABASE_SERVICE_ROLE_KEY: z.string().optional(),
 
-  // Liz Copilot (PR #48) — optional / non-blocking for PR #41–#47
+  // Optional Liz vision assistant credentials
   GOOGLE_GENERATIVE_AI_API_KEY: z.string().optional(),
   LIZ_MODEL: z.string().optional(),
 });

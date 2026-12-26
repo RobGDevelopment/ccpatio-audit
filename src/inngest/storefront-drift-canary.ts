@@ -10,6 +10,7 @@
  * as a daily digest); the default `log` mode only logs the structured report.
  */
 import { inngest } from "@/inngest/client";
+import { logStructured } from "@/lib/log/structured";
 import { sendOhCrapAlert } from "@/server/alerts/oh-crap";
 import { lookupSkusFromHub, resolveAliasesFromHub } from "@/server/woocommerce/sku-resolver";
 import {
@@ -160,9 +161,13 @@ export async function runStorefrontDriftCanary(input: { step: StorefrontDriftSte
     wapf: catalog.wapf ? { ...catalog.wapf, hubChecked: coverage.hubChecked } : null,
     findings,
   };
-  console.log(
-    JSON.stringify({ tag: "storefront-drift-canary", ok: report.ok, mode: report.mode, host, counts, alerted: alert }),
-  );
+  logStructured("info", "storefront-drift-canary", {
+    ok: report.ok,
+    mode: report.mode,
+    host,
+    counts,
+    alerted: alert,
+  });
   return report;
 }
 

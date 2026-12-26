@@ -55,7 +55,7 @@ Every superseded document listed above must begin with:
 
 ### 0.3 Related companion — vendor capital-stack handoff
 
-The WooCommerce (Primeview) order contract is defined by `.cursor/phase-b1.md` (Phase B1) and `FINAL_INTEGRATION_ROADMAP.md` step 6. `docs/CAPITAL_STACK_VENDOR_HANDOFF.md` (and its `.pdf`) was **deleted in Phase B1**: VividWorks is retired, Primeview owns the CPQ, and Primeview has no direct Katana access.
+The WooCommerce (Primeview) order contract is defined by the Phase B1 specification and `FINAL_INTEGRATION_ROADMAP.md` step 6. `docs/CAPITAL_STACK_VENDOR_HANDOFF.md` (and its `.pdf`) was **deleted in Phase B1**: VividWorks is retired, Primeview owns the CPQ, and Primeview has no direct Katana access.
 
 The retired packet did **not** authorize a custom QBO mutex, Clover deposit matching, or WooCommerce order ingress. The order paths this repository may implement are the scoped GHL factory pipeline in §2.4 and the commercial document lane in §2.5. Every other commercial flow still hits Katana through native connectors. Catalog and BOM remain the hub's primary job.
 

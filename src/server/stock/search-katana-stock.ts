@@ -159,14 +159,6 @@ async function loadCatalog(): Promise<StockCatalogItem[]> {
         byId.set(item.variantId, item);
       }
       const items = [...byId.values()];
-      console.log("[showroom-stock] raw catalog", {
-        materials: materials.length,
-        products: products.length,
-        variants: items.length,
-        fabrics: items.filter((item) => matchesStockFamily(item.sku, "fabrics")).length,
-        dekton: items.filter((item) => matchesStockFamily(item.sku, "dekton")).length,
-        frames: items.filter((item) => matchesStockFamily(item.sku, "frames")).length,
-      });
       catalogCache = { at: Date.now(), items };
       return items;
     } catch (error) {
@@ -260,14 +252,6 @@ function familyMatches(
         prefix: prefix || undefined,
         query,
       });
-  console.log("[showroom-stock] filter", {
-    family: input.family ?? null,
-    category: wanted || null,
-    prefix: prefix || null,
-    query: query || null,
-    rawVariants: catalog.length,
-    matched: matches.length,
-  });
   return matches;
 }
 

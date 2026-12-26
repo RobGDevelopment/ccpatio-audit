@@ -602,7 +602,7 @@ describe.skipIf(!LIVE)("LIVE Postgres: the migrations and their constraints (rol
         return "unparseable";
       }
     })();
-    console.log(`[phase14-live] transaction (always rolled back) on ${host}`);
+    console.log(`[phase14-live] transaction (always rolled back) on ${host}`); // hygiene-allow
 
     const checks: string[] = [];
     const db = getDb();
@@ -794,7 +794,7 @@ describe.skipIf(!LIVE)("LIVE Postgres: the migrations and their constraints (rol
     ).rejects.toBeInstanceOf(Rollback);
 
     // After the rollback nothing this run created may remain (when the tables did not exist before).
-    console.log(`[phase14-live] ${checks.length} checks passed:\n  - ${checks.join("\n  - ")}`);
+    console.log(`[phase14-live] ${checks.length} checks passed:\n  - ${checks.join("\n  - ")}`); // hygiene-allow
     expect(checks.length).toBeGreaterThanOrEqual(22);
   }, 120_000);
 });

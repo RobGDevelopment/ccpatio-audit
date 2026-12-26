@@ -216,13 +216,10 @@ export async function runPushGhlFactoryStage(
 
   // Mode gate (§VI R-11.7): exit before ANY GHL GET or PUT when not live.
   if (!canPushGhlFactoryStage(env)) {
-    console.log(
-      JSON.stringify({
-        tag: "katana-reverse-sync-dry-run",
-        stage: computed.targetStage,
-        opportunityIdPresent: true,
-      }),
-    );
+    logStructured("info", "katana-reverse-sync-dry-run", {
+      stage: computed.targetStage,
+      opportunityIdPresent: true,
+    });
     return {
       ok: true as const,
       dryRun: true as const,

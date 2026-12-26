@@ -961,7 +961,7 @@ export default function EcommerceCertificationPortal({
   const [activityDrawerOpen, setActivityDrawerOpen] = useState(false);
   // Phase 7: Build & Ship Lead-Time Studio (partners open it read-only; saves answer 403).
   const [leadTimeStudioOpen, setLeadTimeStudioOpen] = useState(false);
-  // Phase 8: ✨ Walk Me Through tour + Cascading Explorer (collection → type → readiness lens).
+  // Walk Me Through tour + Cascading Explorer (collection → type → readiness lens).
   const [tourOpen, setTourOpen] = useState(false);
   const [explorerCollection, setExplorerCollection] = useState<string>(ALL_COLLECTIONS_KEY);
   const [explorerLens, setExplorerLens] = useState<ReadinessLensKey>("all");
@@ -1671,7 +1671,7 @@ export default function EcommerceCertificationPortal({
     });
   }, [listings, leadTimeStudioOpen]);
 
-  /** Phase 8: live numbers for the ✨ Walk Me Through tour. */
+  /** Live numbers for the Walk Me Through tour. */
   const tourStats = useMemo<TourStats>(() => {
     const storefront = listings.filter((l) => !isExcludedFromMiaStorefrontTabs(l.globalSku));
     const rowsForTour = storefront
@@ -2149,7 +2149,7 @@ export default function EcommerceCertificationPortal({
               onClick={() => setTourOpen(true)}
               className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-[11px] font-semibold text-white shadow-sm hover:bg-slate-800 max-md:min-h-11 max-md:text-xs"
             >
-              ✨ Walk Me Through
+              Walk Me Through
             </button>
             <button
               type="button"
@@ -2292,7 +2292,7 @@ export default function EcommerceCertificationPortal({
           <ApprovalStudio
             candidates={approvalStudioCandidates}
             gateCReady={false}
-            gateCBadge="Gate C Vision: Ready once Gemini API Key is added"
+            gateCBadge="Gate C Vision: Ready once the vision model key is added"
             onToast={onToast}
             onCompile={async (sku) => {
               onToast(`Compile queued for ${sku} (local/worker) · 0 Woo writes`);

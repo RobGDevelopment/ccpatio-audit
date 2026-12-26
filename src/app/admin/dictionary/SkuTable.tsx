@@ -75,7 +75,7 @@ const WORKFLOW_FILTERS: Array<{
   },
   {
     id: "auto3d",
-    label: "🤖 3D Auto-Generated",
+    label: "3D Auto-Generated",
     activeClass:
       "border-emerald-400/70 bg-gradient-to-r from-emerald-500/25 to-teal-600/15 text-emerald-100 shadow-[0_0_20px_-8px_rgba(52,211,153,0.5)]",
     idleClass:

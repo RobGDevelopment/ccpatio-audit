@@ -34,7 +34,7 @@ type FilterId =
 export default function ApprovalStudio({
   candidates,
   gateCReady = false,
-  gateCBadge = "Gate C Vision: Ready once Gemini API Key is added",
+  gateCBadge = "Gate C Vision: Ready once the vision model key is added",
   onCompile,
   onApprove,
   onFlag,

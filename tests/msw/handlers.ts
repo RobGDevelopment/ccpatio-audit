@@ -17,7 +17,6 @@ export const handlers = [
   // Mock Katana POST material
   http.post('https://api.katanamrp.com/v1/materials', async ({ request }) => {
     const body = await request.json();
-    console.log('[QA MSW] Intercepted Katana Material POST:', body);
     return HttpResponse.json({
       id: 999,
       ...body as any

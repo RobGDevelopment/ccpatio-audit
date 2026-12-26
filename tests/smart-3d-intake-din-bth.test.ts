@@ -134,17 +134,6 @@ describe("GLB bounding box (Bravada Dining Booth — read-only)", () => {
         depthIn: box.depthIn,
       });
 
-      // eslint-disable-next-line no-console
-      console.log(
-        [
-          `Bravada GLB path: ${path}`,
-          `W×D×H (in): ${box.widthIn} × ${box.depthIn} × ${box.heightIn}`,
-          `collection: ${inf.collectionCode}`,
-          `piece: ${inf.pieceTypeCode}`,
-          `generated: ${filename}`,
-        ].join("\n"),
-      );
-
       expect(filename).toMatch(/^FIN-BRV-DIN-BTH-\d+X\d+\.glb$/);
     },
   );

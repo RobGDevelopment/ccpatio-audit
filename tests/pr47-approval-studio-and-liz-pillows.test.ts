@@ -330,7 +330,7 @@ describe("PR #47 — Liz UI branding (no Storefront Sentinel user labels)", () =
     delete process.env.GOOGLE_GENERATIVE_AI_API_KEY;
     const badge = gateCReadyBadge();
     expect(badge.ready).toBe(false);
-    expect(badge.badge).toMatch(/Ready once Gemini API Key is added/);
+    expect(badge.badge).toMatch(/Ready once the vision model key is added/);
     if (prev) process.env.LIZ_GOOGLE_API_KEY = prev;
     if (prev2) process.env.GOOGLE_GENERATIVE_AI_API_KEY = prev2;
   });
