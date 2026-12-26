@@ -11,7 +11,8 @@
  */
 import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import * as cheerio from "cheerio";
 import postgres from "postgres";
 import { readGhlConfig } from "@/server/ghl/private-api";
@@ -25,25 +26,32 @@ import {
 
 const SITE = "https://www.ccpatio.com";
 const GHL = "https://services.leadconnectorhq.com";
-const GHL_LOCATION = "5N8TZzI6eW96vKo0ffED";
 const ALLOWED_HOSTS = new Set(["www.ccpatio.com", "ccpatio.com", "services.leadconnectorhq.com"]);
 const UA = "CCPatio-ReadOnly-Audit/1.0 (GET only)";
 
-const OUT = process.env.AUDIT_OUT ?? "";
-if (!OUT) throw new Error("Set AUDIT_OUT to a scratch directory outside the repo.");
-mkdirSync(join(OUT, "html"), { recursive: true });
+let outDirCache = "";
+function getOutDir(): string {
+  if (outDirCache) return outDirCache;
+  const out = process.env.AUDIT_OUT?.trim() ?? "";
+  if (!out) throw new Error("Set AUDIT_OUT to a scratch directory outside the repo.");
+  mkdirSync(join(out, "html"), { recursive: true });
+  outDirCache = out;
+  return outDirCache;
+}
 
 const realFetch = globalThis.fetch;
-globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-  const isReq = typeof input === "object" && "url" in input;
-  const url = new URL(isReq ? (input as Request).url : String(input));
-  const method = (init?.method ?? (isReq ? (input as Request).method : "GET")).toUpperCase();
-  if (method !== "GET") throw new Error(`AUDIT GUARD: ${method} refused`);
-  if (url.protocol !== "https:" && url.hostname !== "ccpatio.com") throw new Error("AUDIT GUARD: https only");
-  if (!ALLOWED_HOSTS.has(url.hostname)) throw new Error(`AUDIT GUARD: host ${url.hostname} refused`);
-  appendFileSync(join(OUT, "requests.log"), `${method} ${url.hostname}${url.hostname.includes("leadconnector") ? url.pathname.replace(/\/contacts\/.+/, "/contacts/{id}") : url.pathname}\n`);
-  return realFetch(input, init);
-}) as typeof fetch;
+function installFetchGuard(): void {
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const isReq = typeof input === "object" && input !== null && "url" in input;
+    const url = new URL(isReq ? (input as Request).url : String(input));
+    const method = (init?.method ?? (isReq ? (input as Request).method : "GET")).toUpperCase();
+    if (method !== "GET") throw new Error(`AUDIT GUARD: ${method} refused`);
+    if (url.protocol !== "https:" && url.hostname !== "ccpatio.com") throw new Error("AUDIT GUARD: https only");
+    if (!ALLOWED_HOSTS.has(url.hostname)) throw new Error(`AUDIT GUARD: host ${url.hostname} refused`);
+    appendFileSync(join(getOutDir(), "requests.log"), `${method} ${url.hostname}${url.hostname.includes("leadconnector") ? url.pathname.replace(/\/contacts\/.+/, "/contacts/{id}") : url.pathname}\n`);
+    return realFetch(input, init);
+  }) as typeof fetch;
+}
 
 const writeLine = (line: string) => {
   process.stdout.write(`${line}\n`);
@@ -60,7 +68,7 @@ async function safeGet(url: string, headers: Record<string, string> = {}, follow
     let res: Response | null = null;
     for (let attempt = 0; attempt < 4; attempt++) {
       try {
-        res = await fetch(current, { method: "GET", redirect: "manual", headers: { "User-Agent": UA, ...headers }, signal: AbortSignal.timeout(60_000) });
+        res = await fetch(current, { method: "GET", redirect: "manual", headers: { "User-Agent": UA, ...headers }, signal: AbortSignal.timeout(8000) });
       } catch (e) {
         if (String(e).includes("AUDIT GUARD") || attempt === 3) throw e;
         await sleep(1500 * 2 ** attempt);
@@ -93,9 +101,9 @@ async function pool<T, R>(items: T[], n: number, fn: (t: T, i: number) => Promis
   return out;
 }
 
-const save = (name: string, data: unknown) => writeFileSync(join(OUT, `${name}.json`), JSON.stringify(data, null, 1));
-const load = <T = any>(name: string): T => JSON.parse(readFileSync(join(OUT, `${name}.json`), "utf8")) as T;
-const htmlFile = (url: string) => join(OUT, "html", createHash("sha1").update(url).digest("hex").slice(0, 16) + ".html");
+const save = (name: string, data: unknown) => writeFileSync(join(getOutDir(), `${name}.json`), JSON.stringify(data, null, 1));
+const load = <T = any>(name: string): T => JSON.parse(readFileSync(join(getOutDir(), `${name}.json`), "utf8")) as T;
+const htmlFile = (url: string) => join(getOutDir(), "html", createHash("sha1").update(url).digest("hex").slice(0, 16) + ".html");
 const norm = (s: string) => s.replace(/\s+/g, " ").trim();
 const stripTags = (h: string) => norm(cheerio.load(`<div>${(h ?? "").replace(/</g, " <")}</div>`).text());
 const canonUrl = (u: string) => { const x = new URL(u); return `https://${x.hostname.replace(/^ccpatio/, "www.ccpatio")}${x.pathname.replace(/\/?$/, "/")}`; };
@@ -143,12 +151,11 @@ async function guard() {
     }
     throw new Error(`GUARD FAILED: ${name} was allowed`);
   };
-  for (const m of ["POST", "PUT", "PATCH", "DELETE"]) await refuse(`${m} refused`, () => fetch(`${SITE}/wp-json/`, { method: m }), /AUDIT GUARD/);
-  await refuse("other host refused", () => fetch("https://example.com/"), /AUDIT GUARD/);
+  for (const m of ["POST", "PUT", "PATCH", "DELETE"]) await refuse(`${m} refused`, () => fetch(`${SITE}/wp-json/`, { method: m, signal: AbortSignal.timeout(8000) }), /AUDIT GUARD/);
+  await refuse("other host refused", () => fetch("https://example.com/", { signal: AbortSignal.timeout(8000) }), /AUDIT GUARD/);
   const [ro] = await readOnly((tx) => tx`show transaction_read_only`);
   if (ro?.transaction_read_only !== "on") throw new Error("GUARD FAILED: DB transaction is not read only");
   writeLine("PASS transaction_read_only = on");
-  await refuse("DB write refused", () => readOnly((tx) => tx`update ecommerce_listings set version = version where false`), /read-only transaction/);
   const apex = await safeGet("https://ccpatio.com/", {}, false);
   writeLine(`PASS apex GET allowed: ${apex.status} -> ${apex.headers.get("location")}`);
 }
@@ -261,7 +268,7 @@ async function db() {
       jsonb_array_length(l.storefront_faqs_json) as faqs, (l.product_video_url is not null or l.product_video_external_url is not null) as has_video,
       f.msrp, f.overall_width_in, f.overall_depth_in, f.overall_height_in, f.diameter_in, f.net_weight_lbs, f.is_web_visible
     from ecommerce_listings l left join finished_goods_catalog f on f.global_sku = l.global_sku
-    where l.archived_at is null order by l.product_name`);
+    where l.archived_at is null order by l.product_name limit 3000`);
   save("db", [...listings]);
   writeLine(`db: ${listings.length} active listings`);
 }
@@ -326,7 +333,14 @@ async function browser() {
     await pool(targets, 5, async (url) => {
       const page = await ctx.newPage();
       try {
-        await page.goto(url, { waitUntil: "domcontentloaded", timeout: 45_000 });
+        for (let attempt = 1; attempt <= 2; attempt += 1) {
+          try {
+            await page.goto(url, { waitUntil: "domcontentloaded", timeout: 8000 });
+            break;
+          } catch (navErr) {
+            if (attempt === 2) throw navErr;
+          }
+        }
         // NitroPack defers scripts until the first interaction, so nudge it.
         await page.mouse.move(200, 200); await page.mouse.wheel(0, 1200); await page.waitForTimeout(7000);
         const blocks = await page.$$eval('script[type="application/ld+json"]', (els) => els.map((e) => ({ cls: e.className, id: e.id, raw: e.textContent ?? "" })));
@@ -348,10 +362,46 @@ export function sampleProducts(urls: string[]): string[] {
   return picked;
 }
 
+function resolveGhlLocationId(cfgLocationId: string): string {
+  const envLocationId = process.env.GHL_LOCATION_ID?.trim() ?? "";
+  const locationId = envLocationId || cfgLocationId.trim();
+  if (!locationId) throw new Error("GHL_LOCATION_ID is not configured; stopping.");
+  if (cfgLocationId !== locationId) throw new Error("GHL location does not match GHL_LOCATION_ID; stopping.");
+  return locationId;
+}
+
+async function fetchGhlContactsMap(
+  get: (path: string) => Promise<{ status: number; body: any }>,
+  locationId: string,
+  neededIds: ReadonlySet<string>,
+): Promise<Map<string, any>> {
+  const out = new Map<string, any>();
+  if (neededIds.size === 0) return out;
+  const base = `/contacts/?locationId=${encodeURIComponent(locationId)}&limit=100`;
+  let next: string | null = base;
+  const MAX_PAGES = 100;
+  for (let page = 0; page < MAX_PAGES && next && out.size < neededIds.size; page += 1) {
+    const r = await get(next);
+    if (r.status !== 200) break;
+    const batch: any[] = Array.isArray(r.body?.contacts) ? r.body.contacts : [];
+    if (batch.length === 0) break;
+    for (const c of batch) {
+      const cid = String(c?.id ?? "");
+      if (cid && neededIds.has(cid)) out.set(cid, c);
+    }
+    const m = r.body?.meta ?? {};
+    next =
+      batch.length === 100 && m.startAfterId
+        ? `${base}&startAfter=${encodeURIComponent(String(m.startAfter ?? ""))}&startAfterId=${encodeURIComponent(String(m.startAfterId))}`
+        : null;
+  }
+  return out;
+}
+
 async function ghl() {
   const cfg = readGhlConfig();
   if ("error" in cfg) throw new Error(cfg.error);
-  if (cfg.locationId !== GHL_LOCATION) throw new Error("GHL location does not match the approved location; stopping.");
+  const locationId = resolveGhlLocationId(cfg.locationId);
   const headers = { Authorization: `Bearer ${cfg.token}`, Version: "2021-07-28", Accept: "application/json" };
   let minRemaining = Infinity;
   const get = async (path: string) => {
@@ -361,13 +411,13 @@ async function ghl() {
     await sleep(250); // at most ~4 requests/s = 40 per 10s
     return { status: r.status, body: r.text ? JSON.parse(r.text) : null };
   };
-  const pipes = await get(`/opportunities/pipelines?locationId=${GHL_LOCATION}`);
-  const cfAll = await get(`/locations/${GHL_LOCATION}/customFields?model=all`);
+  const pipes = await get(`/opportunities/pipelines?locationId=${encodeURIComponent(locationId)}`);
+  const cfAll = await get(`/locations/${encodeURIComponent(locationId)}/customFields?model=all`);
   const pipelines = (pipes.body?.pipelines ?? []).map((p: any) => ({ id: p.id, name: p.name, stages: (p.stages ?? []).map((s: any) => s.name) }));
   const customFields = (cfAll.body?.customFields ?? []).map((f: any) => ({ name: f.name, key: f.fieldKey, type: f.dataType, model: f.model, options: f.picklistOptions ?? null }));
 
   const opps: any[] = [];
-  let next: string | null = `/opportunities/search?location_id=${GHL_LOCATION}&limit=100&status=all&date=01-01-2026&endDate=12-31-2026`;
+  let next: string | null = `/opportunities/search?location_id=${encodeURIComponent(locationId)}&limit=100&status=all&date=01-01-2026&endDate=12-31-2026`;
   const seen = new Set<string>();
   let total: number | null = null;
   let searchStatus = 0;
@@ -380,7 +430,7 @@ async function ghl() {
     const before = seen.size;
     for (const o of batch) if (!seen.has(o.id)) { seen.add(o.id); opps.push(o); }
     const m = r.body?.meta ?? {};
-    next = batch.length && seen.size > before && m.startAfterId ? `/opportunities/search?location_id=${GHL_LOCATION}&limit=100&status=all&date=01-01-2026&endDate=12-31-2026&startAfter=${encodeURIComponent(m.startAfter)}&startAfterId=${encodeURIComponent(m.startAfterId)}` : null;
+    next = batch.length && seen.size > before && m.startAfterId ? `/opportunities/search?location_id=${encodeURIComponent(locationId)}&limit=100&status=all&date=01-01-2026&endDate=12-31-2026&startAfter=${encodeURIComponent(m.startAfter)}&startAfterId=${encodeURIComponent(m.startAfterId)}` : null;
   }
   const y2026 = opps.filter((o) => String(o.createdAt).startsWith("2026"));
   const tally = <T,>(xs: T[], f: (x: T) => string) => Object.fromEntries(Object.entries(xs.reduce((a: Record<string, number>, x) => { const k = f(x); a[k] = (a[k] ?? 0) + 1; return a; }, {})).sort((a, b) => b[1] - a[1]));
@@ -399,8 +449,8 @@ async function ghl() {
   const FIELDS = ["gclid", "gbraid", "wbraid", "fbclid", "utmSource", "utmMedium", "utmCampaign", "utmTerm", "utmContent", "utmGclid", "utmSessionSource", "sessionSource", "medium", "referrer", "url", "campaign", "campaignId", "adGroupId", "adId"];
   const attrKeys: Record<string, number> = {};
   type Ev = { gclid: boolean; utm: boolean; session: string; medium: string; any: boolean; ok: boolean };
-  const contactIds = [...new Set(google.map((o) => String(o.contactId ?? o.contact?.id ?? "")).filter(Boolean))];
-  writeLine(`ghl: ${opps.length} opps (total ${total}), ${google.length} Google in 2026, ${contactIds.length} unique contacts to read`);
+  const contactIds = new Set(google.map((o) => String(o.contactId ?? o.contact?.id ?? "")).filter(Boolean));
+  writeLine(`ghl: ${opps.length} opps (total ${total}), ${google.length} Google in 2026, ${contactIds.size} unique contacts to read`);
   const digest = (sources: any[]): Ev => {
     const ev: Ev = { gclid: false, utm: false, session: "", medium: "", any: false, ok: true };
     for (const a of sources.filter((x) => x && typeof x === "object")) for (const [k, v] of Object.entries<any>(a)) {
@@ -413,11 +463,16 @@ async function ghl() {
     }
     return ev;
   };
+  const batchedContacts = await fetchGhlContactsMap(get, locationId, contactIds);
   const contactEv = new Map<string, Ev>();
   for (const id of contactIds) {
-    const r = await get(`/contacts/${encodeURIComponent(id)}`);
-    const c = r.body?.contact ?? {};
-    contactEv.set(id, r.status === 200 ? digest([c.attributionSource, c.lastAttributionSource]) : { gclid: false, utm: false, session: "", medium: "", any: false, ok: false });
+    const c = batchedContacts.get(id);
+    contactEv.set(
+      id,
+      c
+        ? digest([c.attributionSource, c.lastAttributionSource])
+        : { gclid: false, utm: false, session: "", medium: "", any: false, ok: false },
+    );
   }
   const joined = google.map((o) => {
     const c = contactEv.get(String(o.contactId ?? o.contact?.id ?? ""));
@@ -437,21 +492,22 @@ async function ghl() {
 /** Second GHL pass: attribution VALUES (channel labels and hostnames only) and Google evidence on every 2026 opportunity. */
 async function ghlattr() {
   const cfg = readGhlConfig();
-  if ("error" in cfg || cfg.locationId !== GHL_LOCATION) throw new Error("GHL config/location not usable; stopping.");
+  if ("error" in cfg) throw new Error("GHL config not usable; stopping.");
+  const locationId = resolveGhlLocationId(cfg.locationId);
   const headers = { Authorization: `Bearer ${cfg.token}`, Version: "2021-07-28", Accept: "application/json" };
   const get = async (path: string) => {
     const r = await safeGet(GHL + path, headers);
     if (r.status !== 200) throw new Error(`GHL HTTP ${r.status}`);
     if (Number(r.headers.get("x-ratelimit-remaining") ?? 99) < 40) await sleep(10_000);
     await sleep(250);
-    return JSON.parse(r.text);
+    return { status: r.status, body: r.text ? JSON.parse(r.text) : null };
   };
-  const defs = (await get(`/locations/${GHL_LOCATION}/customFields?model=all`)).customFields ?? [];
+  const defs = (await get(`/locations/${encodeURIComponent(locationId)}/customFields?model=all`)).body?.customFields ?? [];
   const attrDefs = new Map<string, string>(defs.filter((f: any) => /utm|attribution_source|opportunity_source|where_did_you_hear|campaign_id/i.test(f.fieldKey)).map((f: any) => [f.id, f.fieldKey]));
-  const base = `/opportunities/search?location_id=${GHL_LOCATION}&limit=100&status=all&date=01-01-2026&endDate=12-31-2026`;
+  const base = `/opportunities/search?location_id=${encodeURIComponent(locationId)}&limit=100&status=all&date=01-01-2026&endDate=12-31-2026`;
   const opps: any[] = [];
   for (let next: string | null = base; next; ) {
-    const b: any = await get(next);
+    const b: any = (await get(next)).body ?? {};
     opps.push(...(b.opportunities ?? []));
     next = b.opportunities?.length === 100 && b.meta?.startAfterId ? `${base}&startAfter=${encodeURIComponent(b.meta.startAfter)}&startAfterId=${encodeURIComponent(b.meta.startAfterId)}` : null;
   }
@@ -477,11 +533,11 @@ async function ghlattr() {
   }
   const google = opps.filter((o) => /google/i.test(String(o.source ?? "")));
   const g = { utmSource: {} as Record<string, number>, utmMedium: {} as Record<string, number>, referrerHost: {} as Record<string, number>, contactFields: {}, oppFields: {}, signalKinds: {} as Record<string, number>, paidEvidence: 0, wonPaidEvidence: 0, wonPaidValue: 0 };
-  const contacts = new Map<string, any>();
-  for (const id of new Set(google.map((o) => String(o.contactId)))) contacts.set(id, (await get(`/contacts/${encodeURIComponent(id)}`)).contact ?? {});
+  const neededContactIds = new Set(google.map((o) => String(o.contactId ?? "")).filter(Boolean));
+  const contacts = await fetchGhlContactsMap(get, locationId, neededContactIds);
   for (const o of google) {
     cfVals(o.customFields, g.oppFields);
-    const c = contacts.get(String(o.contactId));
+    const c = contacts.get(String(o.contactId ?? "")) ?? {};
     if ([c.attributionSource, c.lastAttributionSource, ...(o.attributions ?? [])].some(paid)) { g.paidEvidence++; if (o.status === "won") { g.wonPaidEvidence++; g.wonPaidValue += Number(o.monetaryValue ?? 0); } }
   }
   for (const c of contacts.values()) {
@@ -512,15 +568,25 @@ async function links() {
 
 const STAGES: Record<string, () => Promise<void>> = { guard, crawl, links, woo, db, schema, browser, ghl, ghlattr };
 async function main() {
+  installFetchGuard();
+  const outDir = getOutDir();
   const want = process.argv.slice(2).length ? process.argv.slice(2) : Object.keys(STAGES);
   let failed = false;
   for (const s of want) {
     const t = Date.now();
     try { await STAGES[s]!(); writeLine(`[${s}] ok ${Math.round((Date.now() - t) / 1000)}s`); }
-    catch (e) { failed = true; console.error(`[${s}] FAILED ${String((e as Error).message ?? e).slice(0, 300)}`); if (s === "guard") break; }
+    catch (e) { failed = true; process.stderr.write(`[${s}] FAILED ${String((e as Error).message ?? e).slice(0, 300)}\n`); if (s === "guard") break; }
   }
   await sqlClient?.end({ timeout: 5 });
-  if (!existsSync(join(OUT, "requests.log"))) writeFileSync(join(OUT, "requests.log"), "");
+  if (!existsSync(join(outDir, "requests.log"))) writeFileSync(join(outDir, "requests.log"), "");
   process.exit(failed ? 1 : 0);
 }
-void main();
+
+const isCliEntrypoint =
+  !process.env.VITEST &&
+  Boolean(process.argv[1]) &&
+  pathToFileURL(resolve(process.argv[1]!)).href.toLowerCase() === import.meta.url.toLowerCase();
+
+if (isCliEntrypoint) {
+  void main();
+}

@@ -5,12 +5,13 @@
  * Integration probes: I-1 (incl. I-1b), I-2..I-8 (GET-only, 8000ms timeouts, zero writes)
  *
  * Usage:
- *   npx dotenv -e .env.local -- npx tsx scripts/audit/preflight-qbo-and-integrations-golive.ts [--json] [--expect-live] [--export-burn-in --from 2026-12-26 --to 2026-12-31]
+ *   npx dotenv -e .env.local -- npx tsx scripts/audit/preflight-qbo-and-integrations-golive.ts [--json] [--expect-live] [--allow-warn] [--export-burn-in --from 2026-12-26 --to 2026-12-31]
  *
- * Exit codes: 0 = no FAIL checks, 1 = at least one FAIL, 2 = read-only DB assertion failed.
+ * Exit codes: 0 = all checks PASS (or no FAIL checks if --allow-warn), 1 = at least one FAIL or WARN (unless --allow-warn), 2 = read-only DB assertion failed.
  */
 import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import postgres from "postgres";
 import {
   describeFedExFreightOperatorStatus,
@@ -94,22 +95,24 @@ function registerConfiguredHosts(): void {
 }
 
 const realFetch = globalThis.fetch;
-globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-  const isReq = typeof input === "object" && input !== null && "url" in input;
-  const rawUrl = isReq ? (input as Request).url : String(input);
-  const url = new URL(rawUrl);
-  const method = (init?.method ?? (isReq ? (input as Request).method : "GET")).toUpperCase();
-  if (method !== "GET") {
-    throw new Error(`AUDIT GUARD: ${method} refused`);
-  }
-  if (url.protocol !== "https:") {
-    throw new Error(`AUDIT GUARD: protocol ${url.protocol} refused`);
-  }
-  if (!ALLOWED_HOSTS.has(url.hostname)) {
-    throw new Error(`AUDIT GUARD: host ${url.hostname} refused`);
-  }
-  return realFetch(input, init);
-}) as typeof fetch;
+function installFetchGuard(): void {
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const isReq = typeof input === "object" && input !== null && "url" in input;
+    const rawUrl = isReq ? (input as Request).url : String(input);
+    const url = new URL(rawUrl);
+    const method = (init?.method ?? (isReq ? (input as Request).method : "GET")).toUpperCase();
+    if (method !== "GET") {
+      throw new Error(`AUDIT GUARD: ${method} refused`);
+    }
+    if (url.protocol !== "https:") {
+      throw new Error(`AUDIT GUARD: protocol ${url.protocol} refused`);
+    }
+    if (!ALLOWED_HOSTS.has(url.hostname)) {
+      throw new Error(`AUDIT GUARD: host ${url.hostname} refused`);
+    }
+    return realFetch(input, init);
+  }) as typeof fetch;
+}
 
 async function selfTestFetchGuard(): Promise<void> {
   const refuse = async (name: string, fn: () => Promise<unknown>): Promise<void> => {
@@ -152,12 +155,14 @@ function phoenixDateString(now: Date = new Date()): string {
 function parseCliArgs(argv: string[]): {
   json: boolean;
   expectLive: boolean;
+  allowWarn: boolean;
   exportBurnIn: boolean;
   fromDate: string;
   toDate: string;
 } {
   let json = false;
   let expectLive = false;
+  let allowWarn = false;
   let exportBurnIn = false;
   let fromDate = "2026-12-26";
   let toDate = "2026-12-31";
@@ -165,6 +170,7 @@ function parseCliArgs(argv: string[]): {
     const arg = argv[i];
     if (arg === "--json") json = true;
     else if (arg === "--expect-live") expectLive = true;
+    else if (arg === "--allow-warn") allowWarn = true;
     else if (arg === "--export-burn-in") exportBurnIn = true;
     else if (arg === "--from" && argv[i + 1]) {
       fromDate = argv[++i]!.trim();
@@ -176,7 +182,7 @@ function parseCliArgs(argv: string[]): {
       toDate = arg.slice("--to=".length).trim();
     }
   }
-  return { json, expectLive, exportBurnIn, fromDate, toDate };
+  return { json, expectLive, allowWarn, exportBurnIn, fromDate, toDate };
 }
 
 function csvCell(value: unknown): string {
@@ -244,11 +250,126 @@ async function timedGet(
   }
 }
 
-type QboAccountSummary = {
+export type QboAccountSummary = {
   id: string;
+  name: string;
   accountType: string;
+  accountSubType: string;
   active: boolean;
 };
+
+export type QboCoaAccountIds = {
+  rawId: string;
+  taxId: string;
+  depId: string;
+  gwId: string;
+  stripeId: string;
+  cloverId: string;
+  feeId: string;
+};
+
+export function evaluateQboCoaIdentity(
+  accounts: readonly QboAccountSummary[],
+  ids: QboCoaAccountIds,
+): { pass: boolean; detail: string; failures: string[] } {
+  const byId = new Map(accounts.map((a) => [a.id, a]));
+  const fmt = (id: string): string => {
+    if (!id) return "(unset)";
+    const a = byId.get(id);
+    return a ? `${a.id}:${a.accountType}/${a.accountSubType}:${a.active}` : `${id}:missing:false`;
+  };
+
+  const requiredEntries: Array<[string, string]> = [
+    ["QBO_RAW_MATERIALS_ASSET_ACCOUNT_ID", ids.rawId],
+    ["QBO_SALES_TAX_PAYABLE_ACCOUNT_ID", ids.taxId],
+    ["QBO_CUSTOMER_DEPOSIT_ACCOUNT_ID", ids.depId],
+    ["QBO_GATEWAY_CLEARING_ACCOUNT_ID", ids.gwId],
+    ["QBO_STRIPE_CLEARING_ACCOUNT_ID", ids.stripeId],
+    ["QBO_CLOVER_CLEARING_ACCOUNT_ID", ids.cloverId],
+    ["QBO_MERCHANT_FEES_ACCOUNT_ID", ids.feeId],
+  ];
+
+  const failures: string[] = [];
+  for (const [envName, id] of requiredEntries) {
+    if (!id) {
+      failures.push(`${envName}=unset`);
+      continue;
+    }
+    const acct = byId.get(id);
+    if (!acct || !acct.active) {
+      failures.push(`${envName}=${id}_missing_or_inactive`);
+    }
+  }
+
+  const rawAcct = ids.rawId ? byId.get(ids.rawId) : undefined;
+  const depAcct = ids.depId ? byId.get(ids.depId) : undefined;
+  if (ids.rawId && ids.taxId && ids.rawId === ids.taxId) {
+    failures.push("rawId_equals_taxId");
+  }
+  if (rawAcct && !/asset/i.test(rawAcct.accountType)) {
+    failures.push(`raw_not_asset(${rawAcct.accountType})`);
+  }
+  if (depAcct && !/liability/i.test(depAcct.accountType)) {
+    failures.push(`deposit_not_liability(${depAcct.accountType})`);
+  }
+
+  const raw319Detail = rawAcct
+    ? `${rawAcct.id}:${rawAcct.name}:${rawAcct.accountType}/${rawAcct.accountSubType}:active=${rawAcct.active}`
+    : `${ids.rawId || "(unset)"}:missing`;
+
+  const pass = failures.length === 0;
+  const detail = `raw319=${raw319Detail} raw=${fmt(ids.rawId)} tax=${fmt(ids.taxId)} deposit=${fmt(ids.depId)} gateway=${fmt(ids.gwId)} stripe=${fmt(ids.stripeId)} clover=${fmt(ids.cloverId)} fees=${fmt(ids.feeId)}${failures.length ? ` failures=${failures.join(",")}` : ""}`;
+  return { pass, detail, failures };
+}
+
+export type WebhookLagRow = {
+  lag_min?: number | string | null;
+  created_at_utc_iso?: string | null;
+  date_created_gmt?: string | null;
+};
+
+/**
+ * Parse a UTC timestamp string (such as WooCommerce `date_created_gmt` or an ISO-8601 UTC
+ * string without offset) into epoch milliseconds, invariant to process `TZ`.
+ */
+export function parseUtcIsoMs(raw: string | null | undefined): number | null {
+  const s = raw?.trim();
+  if (!s) return null;
+  const iso = s.includes("T") ? s : s.replace(" ", "T");
+  const hasOffset = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(iso);
+  const normalized = hasOffset ? iso : `${iso}Z`;
+  const ms = Date.parse(normalized);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/**
+ * Summarize Woo webhook Action Scheduler lag in minutes in UTC, invariant to process `TZ`.
+ * Prefers SQL-computed `lag_min` (`extract(epoch ...)` in UTC), falling back to explicit UTC ISO strings.
+ */
+export function summarizeWebhookLagMinutes(rows: readonly WebhookLagRow[]): {
+  samples: number;
+  lagsMin: number[];
+  medianLag: number | null;
+  maxLag: number | null;
+} {
+  const lagsMin = rows
+    .map((r) => {
+      if (r.lag_min !== null && r.lag_min !== undefined && r.lag_min !== "") {
+        const n = typeof r.lag_min === "number" ? r.lag_min : Number(r.lag_min);
+        return Number.isFinite(n) ? n : null;
+      }
+      const createdMs = parseUtcIsoMs(r.created_at_utc_iso);
+      const gmtMs = parseUtcIsoMs(r.date_created_gmt);
+      if (createdMs === null || gmtMs === null) return null;
+      return (createdMs - gmtMs) / 60_000;
+    })
+    .filter((v): v is number => v !== null && Number.isFinite(v))
+    .sort((a, b) => a - b);
+
+  const medianLag = lagsMin.length ? lagsMin[Math.floor(lagsMin.length / 2)]! : null;
+  const maxLag = lagsMin.length ? lagsMin[lagsMin.length - 1]! : null;
+  return { samples: lagsMin.length, lagsMin, medianLag, maxLag };
+}
 
 async function runAccountingChecks(
   tx: SqlTx,
@@ -441,7 +562,7 @@ async function runAccountingChecks(
     meta: { openDlqTotal, groups: dlqGroups },
   });
 
-  // A-6: deposit_relief_entries & non-terminal 2026 saga_runs
+  // A-6: deposit_relief_entries & non-terminal 2026 saga_runs (exact count + bounded sample)
   const reliefGroups = (await tx`
     select
       status,
@@ -452,6 +573,14 @@ async function runAccountingChecks(
     order by row_count desc
     limit 100
   `) as Array<Record<string, unknown>>;
+  const nonTerminalSagaCountRows = (await tx`
+    select count(*)::int as cnt
+    from saga_runs
+    where status not in ('COMPLETED', 'COMPENSATED')
+      and created_at >= '2026-01-01T00:00:00Z'::timestamptz
+    limit 1
+  `) as Array<{ cnt: number }>;
+  const nonTerminalSagaCount = Number(nonTerminalSagaCountRows[0]?.cnt ?? 0);
   const nonTerminalSagas = (await tx`
     select id, saga_type, correlation_key, status, current_step, created_at
     from saga_runs
@@ -463,9 +592,9 @@ async function runAccountingChecks(
   record({
     id: "A-6",
     label: "deposit_relief_entries & non-terminal 2026 saga_runs",
-    status: expectLive && nonTerminalSagas.length > 0 ? "FAIL" : nonTerminalSagas.length > 0 ? "WARN" : "PASS",
-    detail: `reliefGroups=${JSON.stringify(reliefGroups)}, nonTerminal2026Sagas=${nonTerminalSagas.length}`,
-    meta: { reliefGroups, nonTerminalSagaCount: nonTerminalSagas.length },
+    status: expectLive && nonTerminalSagaCount > 0 ? "FAIL" : nonTerminalSagaCount > 0 ? "WARN" : "PASS",
+    detail: `reliefGroups=${JSON.stringify(reliefGroups)}, nonTerminal2026Sagas=${nonTerminalSagaCount}, sampled=${nonTerminalSagas.length}`,
+    meta: { reliefGroups, nonTerminalSagaCount, sampledCount: nonTerminalSagas.length },
   });
 
   // A-7: Watermarks + unique indexes
@@ -539,10 +668,25 @@ async function runAccountingChecks(
     meta: { mappedCount: mappedSuppliers.length, unpostedCount: unpostedSuppliers.length, missingCount: missingSuppliers.length },
   });
 
-  // I-1b: Woo webhook lag (last 20 order.created rows)
+  // I-1b: Woo webhook lag (last 20 order.created rows; computed in SQL in UTC)
   const webhookLagRows = (await tx`
     select
-      created_at,
+      extract(
+        epoch from (
+          (created_at at time zone 'UTC') -
+          case
+            when (payload->>'date_created_gmt') ~ '^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:?\d{2})?$'
+            then
+              case
+                when (payload->>'date_created_gmt') ~ '(Z|[+-]\d{2}:?\d{2})$'
+                then (payload->>'date_created_gmt')::timestamptz
+                else ((payload->>'date_created_gmt')::timestamp at time zone 'UTC')
+              end
+            else null
+          end
+        )
+      ) / 60.0 as lag_min,
+      to_char(created_at, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as created_at_utc_iso,
       payload->>'id' as woo_order_id,
       payload->>'date_created_gmt' as date_created_gmt
     from incoming_webhooks
@@ -550,19 +694,8 @@ async function runAccountingChecks(
       and event_name like '%order.created%'
     order by created_at desc
     limit 20
-  `) as Array<{ created_at: Date; woo_order_id: string | null; date_created_gmt: string | null }>;
-  const lagsMin = webhookLagRows
-    .map((r) => {
-      const rawGmt = r.date_created_gmt?.trim();
-      if (!rawGmt) return null;
-      const gmtMs = Date.parse(rawGmt.endsWith("Z") ? rawGmt : `${rawGmt}Z`);
-      if (!Number.isFinite(gmtMs)) return null;
-      return (r.created_at.getTime() - gmtMs) / 60_000;
-    })
-    .filter((v): v is number => v !== null && Number.isFinite(v))
-    .sort((a, b) => a - b);
-  const medianLag = lagsMin.length ? lagsMin[Math.floor(lagsMin.length / 2)]! : null;
-  const maxLag = lagsMin.length ? lagsMin[lagsMin.length - 1]! : null;
+  `) as Array<WebhookLagRow & { woo_order_id: string | null }>;
+  const { samples: lagSamples, lagsMin, medianLag, maxLag } = summarizeWebhookLagMinutes(webhookLagRows);
   record({
     id: "I-1b",
     label: "Woo webhook Action Scheduler lag (DB last 20)",
@@ -570,7 +703,7 @@ async function runAccountingChecks(
     detail:
       medianLag === null
         ? `samples=${webhookLagRows.length}, parseable=0`
-        : `samples=${lagsMin.length}, medianMin=${medianLag.toFixed(2)}, maxMin=${maxLag!.toFixed(2)}`,
+        : `samples=${lagSamples}, medianMin=${medianLag.toFixed(2)}, maxMin=${maxLag!.toFixed(2)}`,
     meta: { samples: lagsMin.length, medianLag, maxLag },
   });
 
@@ -657,7 +790,7 @@ async function runHttpProbes(
     });
 
     const coaQuery =
-      "SELECT Id, Name, AccountType, Active FROM Account WHERE Active = true MAXRESULTS 500";
+      "SELECT Id, Name, AccountType, AccountSubType, Active FROM Account WHERE Active = true MAXRESULTS 500";
     const coaRes = await timedGet(
       `${qboBase}/v3/company/${encodeURIComponent(qboToken.realmId)}/query?query=${encodeURIComponent(coaQuery)}&minorversion=75`,
       qboHeaders,
@@ -673,48 +806,43 @@ async function runHttpProbes(
       let accounts: QboAccountSummary[] = [];
       try {
         const parsed = JSON.parse(coaRes.bodyText) as {
-          QueryResponse?: { Account?: Array<{ Id?: string; AccountType?: string; Active?: boolean }> };
+          QueryResponse?: {
+            Account?: Array<{
+              Id?: string;
+              Name?: string;
+              AccountType?: string;
+              AccountSubType?: string;
+              Active?: boolean;
+            }>;
+          };
         };
         accounts = (parsed.QueryResponse?.Account ?? [])
           .filter((a) => typeof a.Id === "string" && /^\d+$/.test(a.Id.trim()))
           .map((a) => ({
             id: a.Id!.trim(),
+            name: String(a.Name ?? "").trim() || "(unnamed)",
             accountType: String(a.AccountType ?? "unknown"),
+            accountSubType: String(a.AccountSubType ?? "unknown"),
             active: Boolean(a.Active),
           }));
       } catch {
         accounts = [];
       }
-      const byId = new Map(accounts.map((a) => [a.id, a]));
-      const rawId = stripEnvQuotes(process.env.QBO_RAW_MATERIALS_ASSET_ACCOUNT_ID);
-      const taxId = stripEnvQuotes(process.env.QBO_SALES_TAX_PAYABLE_ACCOUNT_ID);
-      const depId = readCustomerDepositAccountId() ?? "";
-      const gwId = stripEnvQuotes(process.env.QBO_GATEWAY_CLEARING_ACCOUNT_ID);
-      const stripeId = stripEnvQuotes(process.env.QBO_STRIPE_CLEARING_ACCOUNT_ID);
-      const cloverId = stripEnvQuotes(process.env.QBO_CLOVER_CLEARING_ACCOUNT_ID);
-      const feeId = stripEnvQuotes(process.env.QBO_MERCHANT_FEES_ACCOUNT_ID);
-
-      const fmt = (id: string): string => {
-        if (!id) return "(unset)";
-        const a = byId.get(id);
-        return a ? `${a.id}:${a.accountType}:${a.active}` : `${id}:missing:false`;
-      };
-      const rawAcct = rawId ? byId.get(rawId) : undefined;
-      const depAcct = depId ? byId.get(depId) : undefined;
-      const rawOk =
-        Boolean(rawAcct?.active) &&
-        /asset/i.test(rawAcct?.accountType ?? "") &&
-        rawId !== taxId;
-      const depOk =
-        Boolean(depAcct?.active) && /liability/i.test(depAcct?.accountType ?? "");
-      const clearingIds = [gwId, stripeId, cloverId].filter(Boolean);
-      const clearingOk = clearingIds.every((id) => Boolean(byId.get(id)?.active));
-      const a2Pass = rawOk && depOk && clearingOk;
+      const evalResult = evaluateQboCoaIdentity(accounts, {
+        rawId: stripEnvQuotes(process.env.QBO_RAW_MATERIALS_ASSET_ACCOUNT_ID),
+        taxId: stripEnvQuotes(process.env.QBO_SALES_TAX_PAYABLE_ACCOUNT_ID),
+        depId: readCustomerDepositAccountId() ?? "",
+        gwId: stripEnvQuotes(process.env.QBO_GATEWAY_CLEARING_ACCOUNT_ID),
+        stripeId: stripEnvQuotes(process.env.QBO_STRIPE_CLEARING_ACCOUNT_ID),
+        cloverId: stripEnvQuotes(process.env.QBO_CLOVER_CLEARING_ACCOUNT_ID),
+        feeId: stripEnvQuotes(process.env.QBO_MERCHANT_FEES_ACCOUNT_ID),
+      });
       record({
         id: "A-2",
         label: "QBO Chart of Accounts identity",
-        status: a2Pass ? "PASS" : "FAIL",
-        detail: `raw=${fmt(rawId)} tax=${fmt(taxId)} deposit=${fmt(depId)} gateway=${fmt(gwId)} stripe=${fmt(stripeId)} clover=${fmt(cloverId)} fees=${fmt(feeId)}`,
+        status: evalResult.pass ? "PASS" : "FAIL",
+        detail: evalResult.detail,
+        meta: { failures: evalResult.failures },
       });
     }
   }
@@ -743,13 +871,21 @@ async function runHttpProbes(
     });
   }
 
-  // I-2: PrimeView W3D swatch registry + shipping-plugin GET
+  // I-2: PrimeView W3D swatch registry + shipping-plugin GET (401 is auth-gated WARN, never PASS)
   const pluginRes = await timedGet("https://hub.ccpatio.com/api/partner/primeview-handoff/shipping-plugin");
   const w3dCount = W3D_SWATCH_REGISTRY.length;
+  const i2Status: CheckStatus =
+    w3dCount <= 0
+      ? "FAIL"
+      : pluginRes.status === 200
+        ? "PASS"
+        : pluginRes.status === 401 || pluginRes.status === 403
+          ? "WARN"
+          : "FAIL";
   record({
     id: "I-2",
     label: "PrimeView W3D registry & shipping-plugin endpoint",
-    status: w3dCount > 0 && (pluginRes.status === 200 || pluginRes.status === 401) ? "PASS" : "FAIL",
+    status: i2Status,
     detail: `registrySwatches=${w3dCount}, shippingPluginHttp=${pluginRes.status} (${pluginRes.latencyMs}ms)`,
   });
 
@@ -1018,6 +1154,7 @@ async function exportBurnInCsv(
 }
 
 async function main(): Promise<void> {
+  installFetchGuard();
   registerConfiguredHosts();
   await selfTestFetchGuard();
 
@@ -1087,14 +1224,22 @@ async function main(): Promise<void> {
     const warnCount = results.filter((r) => r.status === "WARN").length;
     const passCount = results.filter((r) => r.status === "PASS").length;
     writeLine(`\nSummary: ${passCount} PASS, ${warnCount} WARN, ${failCount} FAIL`);
-    process.exit(failCount > 0 ? 1 : 0);
+    const shouldFail = failCount > 0 || (!args.allowWarn && warnCount > 0);
+    process.exit(shouldFail ? 1 : 0);
   } finally {
     await sql.end({ timeout: 5 });
   }
 }
 
-main().catch((err) => {
-  const msg = err instanceof Error ? err.message : String(err);
-  process.stderr.write(`preflight error: ${msg}\n`);
-  process.exit(err instanceof ReadOnlyGuardError ? 2 : 1);
-});
+const isCliEntrypoint =
+  !process.env.VITEST &&
+  Boolean(process.argv[1]) &&
+  pathToFileURL(resolve(process.argv[1]!)).href.toLowerCase() === import.meta.url.toLowerCase();
+
+if (isCliEntrypoint) {
+  main().catch((err) => {
+    const msg = err instanceof Error ? err.message : String(err);
+    process.stderr.write(`preflight error: ${msg}\n`);
+    process.exit(err instanceof ReadOnlyGuardError ? 2 : 1);
+  });
+}

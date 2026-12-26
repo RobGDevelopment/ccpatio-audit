@@ -10,32 +10,37 @@
  *   npx dotenv -e .env.local -- npx tsx scripts/audit/export-catalog-reconciliation-pack.ts
  */
 import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import postgres from "postgres";
-import { resolveShipProfileDimsBasis } from "../../src/server/ecommerce/build-dims";
-
-function posDim(v: unknown): number | null {
-  if (v === null || v === undefined || v === "") return null;
-  const n = typeof v === "number" ? v : Number(v);
-  return Number.isFinite(n) && n > 0 ? n : null;
-}
+import {
+  loadReviewQueue,
+  type HubReviewRow,
+} from "../../src/server/ecommerce/catalog-review-queue";
+import {
+  blockedSkusFromQueue,
+  buildPublicCatalogView,
+  type PublicCatalogRow,
+} from "../../src/server/seo/public-catalog-feeds";
 
 const ALLOWED_HOSTS = new Set<string>();
 const realFetch = globalThis.fetch;
-globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-  const isReq = typeof input === "object" && input !== null && "url" in input;
-  const rawUrl = isReq ? (input as Request).url : String(input);
-  const url = new URL(rawUrl);
-  const method = (init?.method ?? (isReq ? (input as Request).method : "GET")).toUpperCase();
-  if (method !== "GET") {
-    throw new Error(`AUDIT GUARD: ${method} refused`);
-  }
-  if (!ALLOWED_HOSTS.has(url.hostname)) {
-    throw new Error(`AUDIT GUARD: host ${url.hostname} refused`);
-  }
-  void realFetch;
-  throw new Error(`AUDIT GUARD: outbound HTTP disabled (${url.hostname})`);
-}) as typeof fetch;
+function installFetchGuard(): void {
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const isReq = typeof input === "object" && input !== null && "url" in input;
+    const rawUrl = isReq ? (input as Request).url : String(input);
+    const url = new URL(rawUrl);
+    const method = (init?.method ?? (isReq ? (input as Request).method : "GET")).toUpperCase();
+    if (method !== "GET") {
+      throw new Error(`AUDIT GUARD: ${method} refused`);
+    }
+    if (!ALLOWED_HOSTS.has(url.hostname)) {
+      throw new Error(`AUDIT GUARD: host ${url.hostname} refused`);
+    }
+    void realFetch;
+    throw new Error(`AUDIT GUARD: outbound HTTP disabled (${url.hostname})`);
+  }) as typeof fetch;
+}
 
 const writeLine = (line: string): void => {
   process.stdout.write(`${line}\n`);
@@ -265,7 +270,7 @@ async function runExport(tx: SqlTx, outDir: string): Promise<Record<string, numb
   );
   counts.sectionC = rowsC.length;
 
-  // Section D: channel_sync woocommerce failures (incl. unpriced OCN/DAI SKUs)
+  // Section D: channel_sync woocommerce failures (no free-text error column; zero PII)
   const rowsD = (await tx`
     select
       cs.global_sku,
@@ -275,7 +280,6 @@ async function runExport(tx: SqlTx, outDir: string): Promise<Record<string, numb
       el.aluminum_msrp,
       el.launch_phase,
       cs.status,
-      cs.last_error,
       cs.updated_at
     from channel_sync cs
     left join sku_mappings sm on sm.global_sku = cs.global_sku
@@ -296,7 +300,6 @@ async function runExport(tx: SqlTx, outDir: string): Promise<Record<string, numb
         "aluminum_msrp",
         "launch_phase",
         "status",
-        "last_error",
         "updated_at",
         "decision",
         "note",
@@ -309,7 +312,6 @@ async function runExport(tx: SqlTx, outDir: string): Promise<Record<string, numb
         r.aluminum_msrp,
         r.launch_phase,
         r.status,
-        r.last_error,
         r.updated_at instanceof Date ? r.updated_at.toISOString() : r.updated_at,
         "",
         "",
@@ -319,23 +321,32 @@ async function runExport(tx: SqlTx, outDir: string): Promise<Record<string, numb
   );
   counts.sectionD = rowsD.length;
 
-  // Section E: #28199
+  // Section E: #28199 (schema.ts has sku_mappings.woo_product_id; also check attributes/url/slug/SKU)
   const rowsE = (await tx`
     select
-      sm.global_sku,
+      coalesce(sm.global_sku, el.global_sku) as global_sku,
       el.woo_sku,
       sm.woo_product_id,
+      sm.attributes->>'woo_variation_id' as woo_variation_id,
       el.product_name,
+      el.slug,
       el.aluminum_msrp,
       el.launch_phase,
       el.mia_approval_status,
       el.is_active,
+      (el.archived_at is not null) as is_archived,
       cs.status as sync_status
-    from sku_mappings sm
-    left join ecommerce_listings el on el.global_sku = sm.global_sku
-    left join channel_sync cs on cs.global_sku = sm.global_sku and cs.channel = 'woocommerce'
+    from ecommerce_listings el
+    full outer join sku_mappings sm on sm.global_sku = el.global_sku
+    left join channel_sync cs
+      on cs.global_sku = coalesce(sm.global_sku, el.global_sku)
+     and cs.channel = 'woocommerce'
     where sm.woo_product_id = '28199'
-    order by sm.global_sku
+       or sm.attributes->>'woo_variation_id' = '28199'
+       or el.product_url ilike '%28199%'
+       or coalesce(sm.global_sku, el.global_sku) = 'FIN-TAY-DIN-CHA-24X23'
+       or el.slug ilike '%taylor-chair%'
+    order by coalesce(sm.global_sku, el.global_sku)
     limit 100
   `) as Array<Record<string, unknown>>;
   writeFileSync(
@@ -345,11 +356,14 @@ async function runExport(tx: SqlTx, outDir: string): Promise<Record<string, numb
         "global_sku",
         "woo_sku",
         "woo_product_id",
+        "woo_variation_id",
         "product_name",
+        "slug",
         "aluminum_msrp",
         "launch_phase",
         "mia_approval_status",
         "is_active",
+        "is_archived",
         "sync_status",
         "decision",
         "note",
@@ -358,11 +372,14 @@ async function runExport(tx: SqlTx, outDir: string): Promise<Record<string, numb
         r.global_sku,
         r.woo_sku,
         r.woo_product_id,
+        r.woo_variation_id,
         r.product_name,
+        r.slug,
         r.aluminum_msrp,
         r.launch_phase,
         r.mia_approval_status,
         r.is_active,
+        r.is_archived,
         r.sync_status,
         "",
         "",
@@ -471,57 +488,128 @@ async function runExport(tx: SqlTx, outDir: string): Promise<Record<string, numb
   );
   counts.sectionG = rowsG.length;
 
-  // Section H: phase_1 feed items without crated shipping_* dims
-  const rowsHRaw = (await tx`
+  // Section H: Public catalog feed items (exact buildPublicCatalogView cohort) missing crated shipping_* dims
+  const publicRows = (await tx`
     select
-      el.global_sku,
-      el.woo_sku,
-      sm.woo_product_id,
-      el.product_name,
-      fgc.length as legacy_length,
-      fgc.depth as legacy_depth,
-      fgc.height as legacy_height,
-      fgc.weight as legacy_weight,
-      fgc.overall_width_in,
-      fgc.overall_depth_in,
-      fgc.overall_height_in,
-      fgc.diameter_in,
-      fgc.net_weight_lbs,
-      csp.length_in as ship_length_in,
-      csp.width_in as ship_width_in,
-      csp.height_in as ship_height_in,
-      csp.weight_lb as ship_weight_lb,
-      csp.freight_auto_derived
+      el.global_sku as "globalSku",
+      el.woo_sku as "wooSku",
+      el.product_name as "productName",
+      el.storefront_display_title as "storefrontDisplayTitle",
+      el.slug as "slug",
+      el.product_url as "productUrl",
+      el.collection_label as "collectionLabel",
+      el.aluminum_msrp as "aluminumMsrp",
+      el.launch_phase as "launchPhase",
+      el.marketing_description as "marketingDescription",
+      el.seo_description as "seoDescription",
+      el.gallery_image_urls as "galleryImageUrls",
+      el.storefront_faqs_json as "faqs",
+      el.product_video_url as "videoUrl",
+      el.is_active as "isActive",
+      el.archived_at as "archivedAt",
+      sm.woo_product_id as "wooProductId",
+      sm.product_origin as "productOrigin",
+      el.mia_approval_status as "miaApprovalStatus",
+      el.model_3d_glb_url as "model3dGlbUrl",
+      cs.status as "wooSyncStatus",
+      cs.updated_at as "wooSyncedAt",
+      tps.vendor_name as "vendorName",
+      fgc.image_url as "fgcImageUrl",
+      fgc.length as "legacyLength",
+      fgc.depth as "legacyDepth",
+      fgc.height as "legacyHeight",
+      fgc.weight as "legacyWeight",
+      fgc.overall_width_in as "overallWidthIn",
+      fgc.overall_depth_in as "overallDepthIn",
+      fgc.overall_height_in as "overallHeightIn",
+      fgc.diameter_in as "diameterIn",
+      fgc.net_weight_lbs as "netWeightLbs",
+      csp.length_in as "shipLengthIn",
+      csp.width_in as "shipWidthIn",
+      csp.height_in as "shipHeightIn",
+      csp.weight_lb as "shipWeightLb",
+      csp.freight_auto_derived as "freightAutoDerived"
     from ecommerce_listings el
     left join sku_mappings sm on sm.global_sku = el.global_sku
+    left join channel_sync cs on cs.global_sku = el.global_sku and cs.channel = 'woocommerce'
+    left join third_party_sources tps on tps.global_sku = el.global_sku
     left join finished_goods_catalog fgc on fgc.global_sku = el.global_sku
     left join catalog_ship_profiles csp on csp.global_sku = el.global_sku
     where el.archived_at is null
       and el.is_active = true
-      and el.launch_phase = 'phase_1'
-    order by el.global_sku
-    limit 2000
-  `) as Array<Record<string, unknown>>;
+    order by el.product_name, el.global_sku
+    limit 3000
+  `) as PublicCatalogRow[];
 
-  const missingShippingRows = rowsHRaw.filter((r) => {
-    const basis = resolveShipProfileDimsBasis({
-      freightAutoDerived: Boolean(r.freight_auto_derived),
-      shipLengthIn: r.ship_length_in,
-      shipWidthIn: r.ship_width_in,
-      shipHeightIn: r.ship_height_in,
-      overallWidthIn: r.overall_width_in,
-      overallDepthIn: r.overall_depth_in,
-      overallHeightIn: r.overall_height_in,
-      diameterIn: r.diameter_in,
-      globalSku: String(r.global_sku ?? ""),
-    });
-    const shipL = posDim(r.ship_length_in);
-    const shipW = posDim(r.ship_width_in);
-    const shipH = posDim(r.ship_height_in);
-    const shipWt = posDim(r.ship_weight_lb);
-    const hasShipping = basis.basis === "crated" && shipL != null && shipW != null && shipH != null && shipWt != null;
-    return !hasShipping;
+  const hubReviewRowsRaw = (await tx`
+    select
+      el.id as "listingId",
+      el.global_sku as "globalSku",
+      el.woo_sku as "wooSku",
+      el.product_name as "productName",
+      el.storefront_display_title as "storefrontDisplayTitle",
+      el.slug as "slug",
+      el.collection_label as "collectionLabel",
+      el.drawing_section as "drawingSection",
+      el.product_archetype as "productArchetype",
+      el.marketing_description as "marketingDescription",
+      el.seo_description as "seoDescription",
+      el.aluminum_msrp as "aluminumMsrp",
+      el.is_active as "isActive",
+      el.operator_locked_fields as "operatorLockedFields",
+      fgc.overall_width_in as "overallWidthIn",
+      fgc.overall_depth_in as "overallDepthIn",
+      fgc.overall_height_in as "overallHeightIn",
+      fgc.diameter_in as "diameterIn",
+      fgc.length as "legacyLength",
+      fgc.depth as "legacyDepth",
+      fgc.height as "legacyHeight",
+      csp.length_in as "shipLengthIn",
+      csp.width_in as "shipWidthIn",
+      csp.height_in as "shipHeightIn",
+      csp.freight_auto_derived as "freightAutoDerived"
+    from ecommerce_listings el
+    left join finished_goods_catalog fgc on fgc.global_sku = el.global_sku
+    left join catalog_ship_profiles csp on csp.global_sku = el.global_sku
+    where el.archived_at is null
+    order by el.product_name, el.global_sku
+    limit 3000
+  `) as Array<Omit<HubReviewRow, "operatorLockedFields"> & { operatorLockedFields: unknown }>;
+  const hubReviewRows: HubReviewRow[] = hubReviewRowsRaw.map((r) => ({
+    ...r,
+    operatorLockedFields: Array.isArray(r.operatorLockedFields) ? r.operatorLockedFields.map(String) : [],
+  }));
+
+  const decidedRows = (await tx`
+    select after_state -> 'review_card' as card
+    from portal_audit_log
+    where action_type = 'catalog_review_decision'
+      and reverted_at is null
+    order by created_at desc
+    limit 5000
+  `) as Array<{ card: unknown }>;
+  const decidedKeys = new Set<string>();
+  for (const row of decidedRows) {
+    const card = row.card as { cardId?: unknown; casToken?: unknown } | null;
+    if (card && typeof card.cardId === "string" && typeof card.casToken === "string") {
+      decidedKeys.add(`${card.cardId}|${card.casToken}`);
+    }
+  }
+
+  const loadedQueue = await loadReviewQueue({
+    loadHubRows: async () => hubReviewRows,
+    loadDecided: async () => decidedKeys,
   });
+  const blockedSkus = blockedSkusFromQueue(loadedQueue) ?? new Set<string>();
+  const catalogView = buildPublicCatalogView(publicRows, blockedSkus);
+  const publicRowByFeedSku = new Map<string, PublicCatalogRow>();
+  for (const r of publicRows) {
+    const key = (r.wooSku?.trim() || r.globalSku).trim().toUpperCase();
+    if (!publicRowByFeedSku.has(key)) publicRowByFeedSku.set(key, r);
+  }
+  const missingShippingItems = catalogView.items.filter(
+    (item) => item.crated == null || item.crated.weightLb == null,
+  );
 
   writeFileSync(
     join(outDir, "section-h-feed-missing-shipping.csv"),
@@ -540,24 +628,28 @@ async function runExport(tx: SqlTx, outDir: string): Promise<Record<string, numb
         "decision",
         "note",
       ],
-      missingShippingRows.map((r) => [
-        r.global_sku,
-        r.woo_sku,
-        r.woo_product_id,
-        r.product_name,
-        r.freight_auto_derived,
-        r.ship_length_in,
-        r.ship_width_in,
-        r.ship_height_in,
-        r.ship_weight_lb,
-        false,
-        "",
-        "",
-      ]),
+      missingShippingItems.map((item) => {
+        const r = publicRowByFeedSku.get(item.sku.toUpperCase());
+        return [
+          r?.globalSku ?? item.sku,
+          r?.wooSku ?? item.sku,
+          r?.wooProductId ?? (item.wooProductId !== null ? String(item.wooProductId) : ""),
+          r?.productName ?? item.title,
+          r?.freightAutoDerived ?? false,
+          r?.shipLengthIn ?? "",
+          r?.shipWidthIn ?? "",
+          r?.shipHeightIn ?? "",
+          r?.shipWeightLb ?? "",
+          false,
+          "",
+          "",
+        ];
+      }),
     ),
     "utf8",
   );
-  counts.sectionH = missingShippingRows.length;
+  counts.feedItemsTotal = catalogView.items.length;
+  counts.sectionH = missingShippingItems.length;
 
   // Section I: FAQ template for the top 20 parents
   const rowsIRaw = (await tx`
@@ -623,16 +715,40 @@ async function runExport(tx: SqlTx, outDir: string): Promise<Record<string, numb
   );
   counts.sectionI = top20Parents.length;
 
+  const generatedAt = new Date().toISOString();
   writeFileSync(
     join(outDir, "reconciliation-summary.json"),
-    JSON.stringify({ generatedAt: new Date().toISOString(), counts }, null, 2) + "\n",
+    JSON.stringify({ generatedAt, counts }, null, 2) + "\n",
     "utf8",
   );
+
+  const readmeLines = [
+    "# Catalog Reconciliation Pack",
+    "",
+    `Generated: \`${generatedAt}\` (read-only \`BEGIN READ ONLY\` snapshot; zero PII, zero free-text errors).`,
+    "",
+    "## Sections (A–I)",
+    "",
+    "| Section | File | Rows | Scope & Operator Instructions |",
+    "| :--- | :--- | ---: | :--- |",
+    `| A | \`section-a-27862-naming.csv\` | ${counts.sectionA} | #27862 / \`FIN-OCN-SID-TAB-36X*\` naming alignment. Fill \`decision\` and \`note\`. |`,
+    `| B | \`section-b-missing-prices.csv\` | ${counts.sectionB} | #28337, #28305, and active \`phase_1\` SKUs missing Hub prices. Fill \`decision\` and \`note\`. |`,
+    `| C | \`section-c-divergent-later.csv\` | ${counts.sectionC} | 7 divergent \`later\` products (#27754, #27767, #27927, #28202, #28262, #28288, #29163). Fill \`decision\` and \`note\`. |`,
+    `| D | \`section-d-channel-sync-failures.csv\` | ${counts.sectionD} | Failed \`woocommerce\` rows in \`channel_sync\` (SKUs, Woo IDs, prices, states, \`updated_at\`; no free-text error logs). Fill \`decision\` and \`note\`. |`,
+    `| E | \`section-e-28199.csv\` | ${counts.sectionE} | #28199 lookup across \`sku_mappings.woo_product_id\`, \`sku_mappings.attributes->>'woo_variation_id'\`, \`ecommerce_listings.product_url\`, and Taylor Chair SKU/slug (\`FIN-TAY-DIN-CHA-24X23\` / \`taylor-chair\`; note \`schema.ts\` stores \`woo_product_id\` on \`sku_mappings\` with no separate \`woo_variation_id\` column). Fill \`decision\` and \`note\`. |`,
+    `| F | \`section-f-orphans-and-30749-28227-27945.csv\` | ${counts.sectionF} | #30749, #28227, #27945 plus \`sku_mappings\` rows without active \`ecommerce_listings\`. Fill \`decision\` and \`note\`. |`,
+    `| G | \`section-g-fin-brv-swg-72x12-photo.csv\` | ${counts.sectionG} | \`FIN-BRV-SWG-72X12\` hero/gallery photo check. Fill \`decision\` and \`note\`. |`,
+    `| H | \`section-h-feed-missing-shipping.csv\` | ${counts.sectionH} | Public catalog feed items (out of ${counts.feedItemsTotal} items selected by \`buildPublicCatalogView\` + \`loadReviewQueue\`) missing crated \`shipping_*\` dims or \`ship_weight_lb\`. Fill \`decision\` and \`note\`. |`,
+    `| I | \`section-i-top20-parents-faq-template.csv\` | ${counts.sectionI} | Top 20 active \`phase_1\` Woo parent products for FAQ authoring (\`question_1..3\`, \`answer_1..3\`, \`decision\`, \`note\`). |`,
+    "",
+  ];
+  writeFileSync(join(outDir, "README.md"), readmeLines.join("\n"), "utf8");
 
   return counts;
 }
 
 async function main(): Promise<void> {
+  installFetchGuard();
   await selfTestFetchGuard();
   const dbUrl = process.env.POSTGRES_URL?.trim() ?? "";
   if (!dbUrl) {
@@ -664,8 +780,15 @@ async function main(): Promise<void> {
   }
 }
 
-main().catch((err) => {
-  const msg = err instanceof Error ? err.message : String(err);
-  process.stderr.write(`reconciliation export error: ${msg}\n`);
-  process.exit(err instanceof ReadOnlyGuardError ? 2 : 1);
-});
+const isCliEntrypoint =
+  !process.env.VITEST &&
+  Boolean(process.argv[1]) &&
+  pathToFileURL(resolve(process.argv[1]!)).href.toLowerCase() === import.meta.url.toLowerCase();
+
+if (isCliEntrypoint) {
+  main().catch((err) => {
+    const msg = err instanceof Error ? err.message : String(err);
+    process.stderr.write(`reconciliation export error: ${msg}\n`);
+    process.exit(err instanceof ReadOnlyGuardError ? 2 : 1);
+  });
+}

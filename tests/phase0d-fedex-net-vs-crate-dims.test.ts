@@ -402,9 +402,6 @@ describe("phase1-wip-before-phase0c stash stays intact after restore", () => {
       .split(/\r?\n/)
       .filter(Boolean);
     expect(untracked.length).toBeGreaterThan(0);
-    for (const f of untracked) {
-      const target = f === "docs/runbooks/DLQ_65_CLEARANCE.md" ? "docs/RUNBOOK.md" : f;
-      expect(fs.existsSync(path.join(ROOT, target)), f).toBe(true);
-    }
+    for (const f of untracked) expect(fs.existsSync(path.join(ROOT, f)), f).toBe(true);
   });
 });

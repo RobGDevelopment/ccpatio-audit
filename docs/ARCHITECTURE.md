@@ -43,7 +43,7 @@ GHL (CRM) <---> Hub (Next.js + Inngest + Postgres) ---> QuickBooks Online (ledge
 - **Ingress & Reliability:** `incoming_webhooks` (idempotent webhook log), `quarantined_orders`, `saga_runs` (atomic claim & step state), `dlq_events`, `hub_notifications`, `portal_audit_log`.
 - **Commercial Document & Holds:** `inventory_holds` (`HOLD-` Katana dummy SO reservations, 14-day TTL, advisory-locked creation), `quotes`, `quote_line_items`, `quote_revisions`, `clover_checkouts`.
 - **Factory Airlock (CAD / Path A):** `custom_build_jobs`, `custom_build_job_items`, `factory_airlock_builds`, `factory_airlock_decisions` (`draft` -> `pending_manager` -> `approved` -> `pushed`).
-- **Ledger & Reconciliation:** `katana_po_bills`, `katana_supplier_vendor_map`, `deposit_relief_entries`, `pos_receipts`, `woo_ledger_legs`, `ledger_triage`.
+- **Ledger & Reconciliation:** `katana_po_bills`, `katana_supplier_vendor_map`, `deposit_relief_entries`, `pos_receipts` (Clover + WooCommerce deposit/fee legs), `ledger_triage`, `qbo_auth_tokens`, `ecommerce_order_mirrors`.
 
 All internal operational tables enable Row Level Security (RLS) with grants revoked from `anon` and `authenticated`; server code connects via `getDb()` over `POSTGRES_URL`.
 

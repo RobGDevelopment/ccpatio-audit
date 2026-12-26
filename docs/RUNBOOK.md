@@ -123,12 +123,12 @@ Hand over the CSV file directly (never paste financial records into chat).
 
 ## 7. GHL 4-Stage E-Commerce Concierge Workflows
 
-Pipeline: `E-Commerce Orders` (`giqIsZSikcQwcZ5y1CId`), Location `5N8TZzI6eW96vKo0ffED`.
-- `order_paid` -> **New / Processing** (`d2bcc6a0-7426-4d39-bd19-87b00af00f8e`)
-- `in_production` -> **In Production / Katana** (`410857c6-da85-472a-90e7-92ae048ea29d`)
-- `ready_or_shipped` -> **Ready to Ship / LTL** (`6a26fbe9-ea48-42cd-8064-6dfa237ab1b5`)
-- `delivered` -> **Completed / Delivered** (`1d76406f-668f-463c-90e7-4f8504f9fa08`)
-- Manual only: **Cancelled / Refunded** (`4697d602-0375-4c88-b16f-c6304a773f02`)
+Pipeline: `E-Commerce Orders` (location `GHL_LOCATION_ID`, stage mappings resolved via `src/server/ghl/ecom-order-upsert.ts`).
+- `order_paid` -> **New / Processing**
+- `in_production` -> **In Production / Katana**
+- `ready_or_shipped` -> **Ready to Ship / LTL**
+- `delivered` -> **Completed / Delivered**
+- Manual only: **Cancelled / Refunded**
 
 Contact branching tags: `E-Commerce`, `Factory Will Call Phoenix`, `FedEx LTL`, `Trade Partner`, `Needs Attention`. Never enable "Overwrite Contact Fields" in GHL workflow actions.
 
@@ -159,8 +159,8 @@ Contact branching tags: `E-Commerce`, `Factory Will Call Phoenix`, `FedEx LTL`, 
 | Variable | Reader (`file:line`) | Safe / Default | Production Target |
 | :--- | :--- | :--- | :--- |
 | `ORDER_PIPELINE_MODE` | `src/env.ts:24`, `src/server/pipeline/ledger-mode.ts` | `log` | `live` |
-| `CATALOG_PUBLISH_MODE` | `src/env.ts:23`, `src/server/ecommerce/publish-guard.ts:41` | `log` | `live` |
-| `WOO_CATALOG_PUBLISH_MODE` | `src/env.ts:31`, `src/server/ecommerce/publish-guard.ts` | `log` | `live` |
+| `CATALOG_PUBLISH_MODE` | `src/env.ts:23`, `src/server/catalog/publish-guard.ts:40` | `log` | `live` |
+| `WOO_CATALOG_PUBLISH_MODE` | `src/env.ts:31`, `src/server/catalog/publish-guard.ts:41` | `log` | `live` |
 | `FEDEX_SHIP_PROFILE_BASIS_MODE` | `src/server/ecommerce/build-dims.ts:189` | `legacy_double_pad` | `auto` |
 | `WOO_DISPATCH_WRITEBACK_MODE` | `src/server/woocommerce/order-writeback.ts:29` | `off` (QA) / unset (`note_only`) | Per owner D-3 |
 | `QBO_BILL_CUTOVER_DATE` | `src/server/katana/po-receipt-ledger.ts:629` | unset (parks all) | `2026-12-27` |
@@ -175,8 +175,8 @@ Contact branching tags: `E-Commerce`, `Factory Will Call Phoenix`, `FedEx LTL`, 
 | `MOBILE_ORDER_OPS_WRITE_MODE` | `src/server/orders/mobile-order-ops-service.ts:104` | `log` | `live` (with `MOBILE_DELIVERY_PILOT=1`) |
 | `QBO_LEDGER_KILL_SWITCH` | `src/server/pipeline/ledger-mode.ts:51` | unset / `false` | unset (`true` = emergency stop) |
 | `ALL_EO_MODE` | `src/env.ts`, `src/server/seo/*` | `log` | `live` |
-| `ENABLE_STANDALONE_EMAIL_OTP` | `src/server/staff/staff-auth.ts:575` | `false` | `true` (when Resend ready) |
-| `REVIEW_SITE_TRUTH_SOURCE` | `src/server/ecommerce/catalog-review-queue.ts` | `harvest` | `snapshot` (Wave 4) |
-| `WOO_SITE_TRUTH_SNAPSHOT_MODE` | `src/inngest/woo-site-truth-snapshot.ts` | `off` | `live` (Wave 3) |
-| `PUBLIC_IMAGE_EXIF_SWEEP_MODE` | `src/inngest/public-image-exif-sweeper.ts` | `off` | `live` (Wave 3) |
+| `ENABLE_STANDALONE_EMAIL_OTP` | `src/server/staff/staff-auth.ts:575` | `false` / unset | `"1"` (when Resend ready) |
+| `REVIEW_SITE_TRUTH_SOURCE` | `(planned — PR #1)` (`src/server/ecommerce/catalog-review-queue.ts`) | `harvest` | `snapshot` (Wave 4) |
+| `WOO_SITE_TRUTH_SNAPSHOT_MODE` | `(planned — PR #1)` (`src/inngest/woo-site-truth-snapshot.ts`) | `off` | `live` (Wave 3) |
+| `PUBLIC_IMAGE_EXIF_SWEEP_MODE` | `(planned — PR #1)` (`src/inngest/public-image-exif-sweeper.ts`) | `off` | `live` (Wave 3) |
 | `PHOTO_COMMIT_MODE` | `src/app/api/assets/commit-upload/route.ts` | strip on commit | strip on commit (`direct` = emergency only) |
