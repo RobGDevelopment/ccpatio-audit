@@ -8,6 +8,7 @@ import {
   isTrustedLivePushOperatorEmail,
 } from "@/server/ecommerce/ecommerce-32-finish-roster";
 import { isPartnerSession } from "@/server/ecommerce/partner-portal-access";
+import { isLiveCatalogPushAllowed } from "@/server/ecommerce/live-push-trust";
 import {
   evaluateParentWooPublishGate,
   isCadPlaceholderHeroUrl,
@@ -147,6 +148,11 @@ describe("PR #18 — Mia RBAC (mia in, @optimizex.com out)", () => {
     expect(ECOMMERCE_PORTAL_SUPERADMIN_EMAILS).toContain("mia@ccpatio.com");
     expect(isTrustedLivePushOperatorEmail("mia@ccpatio.com")).toBe(true);
     expect(isMiaApproverEmail("mia@ccpatio.com")).toBe(true);
+    // Live (Production) pushes: Mia's own verified login is on the live-push list; a
+    // partner_ecommerce claim carrying her address stays Staging-only.
+    const mia = ECOMMERCE_PORTAL_SUPERADMIN_EMAILS.find((e) => e.startsWith("mia@"))!;
+    expect(isLiveCatalogPushAllowed({ email: mia, ghl_role: null })).toBe(true);
+    expect(isLiveCatalogPushAllowed({ email: mia, ghl_role: "partner_ecommerce" })).toBe(false);
     expect(
       isPartnerSession({
         email: "mia@ccpatio.com",
@@ -178,6 +184,14 @@ describe("PR #18 — Mia RBAC (mia in, @optimizex.com out)", () => {
     );
     expect(isTrustedLivePushOperatorEmail("yardi@optimizex.com")).toBe(false);
     expect(isTrustedLivePushOperatorEmail("john@optimizex.com")).toBe(false);
+    // The trusted roster no longer opens Production: Rob, Mia and every Yardi alias push
+    // live; John's aliases stay Staging-only.
+    for (const email of ECOMMERCE_TRUSTED_LIVE_PUSH_EMAILS) {
+      const expected =
+        (ECOMMERCE_PORTAL_SUPERADMIN_EMAILS as readonly string[]).includes(email) || email.startsWith("yardi");
+      expect(isLiveCatalogPushAllowed({ email }), "trusted roster entry").toBe(expected);
+    }
+    expect(ECOMMERCE_TRUSTED_LIVE_PUSH_EMAILS.filter((email) => isLiveCatalogPushAllowed({ email }))).toHaveLength(5);
   });
 });
 

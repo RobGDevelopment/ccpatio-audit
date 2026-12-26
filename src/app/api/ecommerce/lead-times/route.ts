@@ -3,7 +3,8 @@
  *
  *   GET  /api/ecommerce/lead-times            defaults + stored rules (any operator; partners read-only)
  *   POST /api/ecommerce/lead-times            { action: "save", rule } → 200 / 400 / 403 partner / 503 pending_migration
- *                                             { action: "sync", skus } → 423 Practice first, then 403 / 200
+ *                                             { action: "sync", skus } → 423 Practice first, then 403 (incl. the
+ *                                               live-push allowlist off verified Staging) / 200
  *                                             { action: "normalize_vendors" } → 403 partner / 200
  *
  * Identity comes from the signed operator session (`authorizeEcommerceOperatorRequest`), never from
@@ -12,6 +13,10 @@
  */
 import { NextResponse } from "next/server";
 import { authorizeEcommerceOperatorRequest } from "@/server/ecommerce/portal-route-auth";
+import {
+  liveCatalogPushBlockReason,
+  resolveLiveCatalogPushActor,
+} from "@/server/ecommerce/live-push-trust";
 import {
   getLeadTimeStudioView,
   normalizeCatalogVendorNames,
@@ -65,6 +70,10 @@ export async function POST(request: Request): Promise<Response> {
   }
   if (body.action === "sync") {
     const res = await syncLeadTimesToWoo(actor, { skus: body.skus }, {
+      livePushBlockReason: async () => {
+        const live = await resolveLiveCatalogPushActor(embedToken);
+        return liveCatalogPushBlockReason(live.session, { partner: actor.partner === true, access: live });
+      },
       pushSku: async (sku) => {
         const { pushSkuToWoo } = await import("@/app/embed/admin/master-catalog/actions");
         const r = await pushSkuToWoo(sku, embedToken);

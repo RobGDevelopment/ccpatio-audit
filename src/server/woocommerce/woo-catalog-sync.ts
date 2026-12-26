@@ -866,6 +866,16 @@ export function cleanVariableParentTitle(name: string): string {
   return stripped || raw;
 }
 
+/** Host a write would reach: the configured connection, else the cached / env store URL. */
+function activeWooTargetHost(): string | null {
+  const conn = resolveWooConnection();
+  if (conn.configured) return conn.host;
+  const configuredUrl =
+    getCachedWooCredentialsOverride()?.baseUrl ??
+    normalizeWooBaseUrl(process.env.WOOCOMMERCE_URL ?? "");
+  return configuredUrl || null;
+}
+
 export function buildSurgicalWooPayload(
   parent: HubParentInput,
   units: WooStoreUnits,
@@ -876,12 +886,7 @@ export function buildSurgicalWooPayload(
   dryRunPreview: Record<string, unknown>;
 } {
   if (options.actor?.partner === true) {
-    const conn = resolveWooConnection();
-    const configuredUrl =
-      getCachedWooCredentialsOverride()?.baseUrl ??
-      normalizeWooBaseUrl(process.env.WOOCOMMERCE_URL ?? "");
-    const targetHost =
-      options.targetHost ?? (conn.configured ? conn.host : configuredUrl || null);
+    const targetHost = options.targetHost ?? activeWooTargetHost();
     if (classifyWooTargetEnvironment(targetHost) === "Production") {
       throw new PartnerProductionWriteError(targetHost);
     }
@@ -2245,7 +2250,11 @@ export async function pushParentToWoo(
      * overwrite_legacy_media request. Omitted → the parent's own preserveExistingImages.
      */
     preserveWpImages?: boolean;
-    /** Actor classification forwarded to buildSurgicalWooPayload; refuse partner-actor production writes before building a payload. */
+    /**
+     * `partner: true` marks a Staging-only actor (any caller off the live-push allowlist, partners
+     * included). A live write for such an actor is refused before any Woo I/O unless the target is
+     * a verified Staging host.
+     */
     actor?: { partner: boolean };
   },
 ): Promise<{
@@ -2269,6 +2278,16 @@ export async function pushParentToWoo(
   const practiceForced = !catalogLock.allowed && options?.dryRun !== true;
   if (practiceForced) {
     options = { ...options, dryRun: true };
+  }
+  // A Staging-only actor (off the live-push allowlist) is refused here, before the
+  // collision-clear DELETE/PUT, the gallery reads and the product write, unless the
+  // target is a verified Staging host. Entry points refuse earlier; this is the backstop.
+  if (options?.dryRun !== true && options?.actor?.partner === true) {
+    await hydrateWooConnectionFromDb().catch(() => undefined);
+    const targetHost = activeWooTargetHost();
+    if (classifyWooTargetEnvironment(targetHost) !== "Staging") {
+      throw new PartnerProductionWriteError(targetHost);
+    }
   }
   if (options?.preserveWpImages === true) {
     parent.preserveExistingImages = true;

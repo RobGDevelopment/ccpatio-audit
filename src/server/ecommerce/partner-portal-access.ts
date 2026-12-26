@@ -76,9 +76,10 @@ export function setPartnerPortalPolicyOverrideForTest(
  * emails (including mia@ccpatio.com) elevate even when the GHL embed arrives
  * with `ghl_role === "partner_ecommerce"` so Mia never hits a 403.
  *
- * John's Trusted Live Push aliases intentionally remain Partner for route
- * ringfences — live www push is gated separately via
- * `isTrustedLivePushSession`, not by clearing partner scope here.
+ * John's trusted aliases intentionally remain Partner for route ringfences.
+ * Live (Production) pushes are gated separately by the live-push allowlist
+ * (`isLiveCatalogPushAllowed` in `live-push-trust.ts`), not by clearing partner
+ * scope here.
  */
 export function isPartnerSession(
   session: { email?: string | null; ghl_role?: string | null } | null | undefined,
@@ -115,13 +116,15 @@ export function isPartnerSession(
 }
 
 /**
- * Trusted live-push exemption for a session (partners are otherwise staging-only).
+ * Trusted-roster classification for a session: on `ECOMMERCE_TRUSTED_LIVE_PUSH_EMAILS`
+ * and not a self-asserted handoff claim. It does not by itself grant a live (Production)
+ * push; that is the stricter live-push allowlist in `live-push-trust.ts`.
  *
  * Uniform rule: ANY `partner_ecommerce` claim on a partner-handoff-domain email
  * (yardi@, johns@, johnsamuel@primeview.com, …) is a self-asserted handoff
- * identity and is NEVER trusted for live www pushes — staging only.
+ * identity and is NEVER trusted — staging only.
  * Real Hub logins resolve first in `getPimSession` with their DB role (no
- * partner claim) and keep live push; Mia's @ccpatio.com GHL embed is unaffected.
+ * partner claim); Mia's @ccpatio.com GHL embed is unaffected.
  */
 export function isTrustedLivePushSession(
   session: { email?: string | null; ghl_role?: string | null } | null | undefined,

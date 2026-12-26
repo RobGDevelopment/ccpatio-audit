@@ -85,6 +85,8 @@ type ProvisionResponse = {
   remediations?: string[];
   errors?: string[];
   error?: string;
+  /** Plain-English explanation sent with a refusal (for example the live-push allowlist). */
+  message?: string;
   erpLocksIntact?: {
     DOWNSTREAM_MUTATIONS?: string;
     WOO_LEDGER_MODE?: string;
@@ -300,10 +302,10 @@ export default function ShippingTaxjarConsole({
           return;
         }
         setProvision(json);
-        if (json.ok === false && (json.error || json.errors?.[0])) {
-          setProvisionError(json.error || json.errors?.[0] || "Provision check failed");
+        if (json.ok === false && (json.message || json.error || json.errors?.[0])) {
+          setProvisionError(json.message || json.error || json.errors?.[0] || "Provision check failed");
         } else if (json.error && !json.checks) {
-          setProvisionError(json.error);
+          setProvisionError(json.message || json.error);
         }
       } catch (e) {
         setProvision(null);

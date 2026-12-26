@@ -9,7 +9,7 @@
  * (401 / 403 partner / 400 / 423 Practice / 503 pending_migration / 200).
  */
 import { getPimSession } from "@/lib/pim-audit";
-import { sessionCanApproveCatalog } from "@/server/ecommerce/live-push-trust";
+import { liveCatalogPushBlockReason, sessionCanApproveCatalog } from "@/server/ecommerce/live-push-trust";
 import {
   getLeadTimeForProduct,
   getLeadTimeStudioView,
@@ -51,9 +51,13 @@ export async function saveLeadTimeRuleAction(input: LeadTimeRuleInput, embedToke
   return { status: res.status, ...res.body };
 }
 
-/** 1-click website sync for specific products. Practice (log) mode answers 423 before anything else. */
+/**
+ * 1-click website sync for specific products. Practice (log) mode answers 423 before anything else;
+ * then the live-push allowlist answers 403 unless the active store is a verified Staging host.
+ */
 export async function syncLeadTimesToWooAction(input: { skus: string[] }, embedToken?: string | null) {
   const res = await syncLeadTimesToWoo(await resolveLeadTimeActor(embedToken), input, {
+    livePushBlockReason: async () => liveCatalogPushBlockReason(await getPimSession(embedToken ?? undefined)),
     pushSku: async (sku) => {
       const { pushSkuToWoo } = await import("./actions");
       const r = await pushSkuToWoo(sku, embedToken ?? null);

@@ -12,10 +12,12 @@ import {
   assertCatalogWriteAllowed,
   CATALOG_PRACTICE_MESSAGE,
 } from "@/server/catalog/publish-guard";
-import { resolveLiveCatalogPushActor } from "@/server/ecommerce/live-push-trust";
-import { PARTNER_LIVE_PUSH_DENIED_MESSAGE } from "@/lib/partner-live-push-message";
+import {
+  liveCatalogPushDeniedMessage,
+  resolveActiveWooHost,
+  resolveLiveCatalogPushActor,
+} from "@/server/ecommerce/live-push-trust";
 import { partnerWooWriteBlockReason } from "@/server/pipeline/ledger-mode";
-import { resolveWooConnection } from "@/server/woocommerce/woo-catalog-sync";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -26,9 +28,10 @@ export async function POST(request: Request) {
   if (!actor.ok) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
-  // Phase 5.1: one merchandising gate for every operator — internal catalog admins /
-  // approvers (Rob, Mia, Kian, GHL iframe) AND verified PrimeView partner editors
-  // (John, Yardi). Verified identities that cannot edit the catalog get 403.
+  // One merchandising gate for every operator — internal catalog admins / approvers
+  // (Rob, Mia, Kian, GHL iframe) AND verified PrimeView partner editors (John, Yardi).
+  // Verified identities that cannot edit the catalog get 403. Live (Production) pushes
+  // have their own, stricter allowlist below.
   if (
     !canEditCatalogMerchandising({
       email: actor.email,
@@ -73,30 +76,25 @@ export async function POST(request: Request) {
     );
   }
 
-  // Phase 5.1 Stage 4 (R1): a partner session pushes to the LIVE store only as one of the
-  // 5 verified named catalog approvers (Hub login or verified Staff Sign-In approver).
-  // Every other partner keeps the Staging-only rule and gets an explicit 403 here when
-  // the active Woo store is not a verified Staging host. Identity comes from the signed
-  // session only — never from the request body.
+  // Live-push allowlist (Rob, Mia, Yardi), after the Practice answer and before any Woo I/O.
+  // Identity comes from the signed session only (Hub login, verified embed token, or a verified
+  // Staff Sign-In token), never from the request body. Callers off the list, partners included,
+  // may still push when the active Woo store is a verified Staging host.
   const liveActor = await resolveLiveCatalogPushActor(actor.embedToken ?? null);
-  if ((actor.isPartner === true || liveActor.partner) && !liveActor.trusted) {
-    try {
-      const { hydrateWooConnectionFromDb } = await import(
-        "@/server/woocommerce/woo-credentials-store"
-      );
-      await hydrateWooConnectionFromDb().catch(() => undefined);
-    } catch {
-      // soft — resolveWooConnection still reads env
-    }
-    const conn = resolveWooConnection();
+  if (!liveActor.allowed) {
+    const partner = actor.isPartner === true || liveActor.partner;
     const blockReason = partnerWooWriteBlockReason({
-      activeHost: conn.configured ? conn.host : null,
+      activeHost: await resolveActiveWooHost(),
       selectedDestination: null,
       requireVerifiedStaging: true,
     });
     if (blockReason) {
       return NextResponse.json(
-        { ok: false, error: "partner_live_push_denied", message: PARTNER_LIVE_PUSH_DENIED_MESSAGE },
+        {
+          ok: false,
+          error: partner ? "partner_live_push_denied" : "live_push_not_allowed",
+          message: liveCatalogPushDeniedMessage(liveActor.session, { partner, access: liveActor }),
+        },
         { status: 403 },
       );
     }

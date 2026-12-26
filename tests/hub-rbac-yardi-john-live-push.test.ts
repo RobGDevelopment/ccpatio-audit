@@ -7,16 +7,24 @@ import {
   isTrustedLivePushOperatorEmail,
 } from "@/server/ecommerce/ecommerce-32-finish-roster";
 import { isPartnerSession } from "@/server/ecommerce/partner-portal-access";
+import {
+  defaultLiveCatalogPushAllowlist,
+  isLiveCatalogPushAllowed,
+} from "@/server/ecommerce/live-push-trust";
 import { classifyWooTargetEnvironment } from "@/server/pipeline/ledger-mode";
 
-/** Mirrors pushSkuToWoo partner staging-only gate (pure, unit-testable). */
+/** The live (Production) push rule every Woo write entry point applies. */
 function canPushToLiveProduction(session: {
   email?: string | null;
   ghl_role?: string | null;
 }): boolean {
-  if (!isPartnerSession(session)) return true;
-  return isTrustedLivePushOperatorEmail(session.email);
+  return isLiveCatalogPushAllowed(session);
 }
+
+/** John's aliases: on the trusted roster, off the live-push allowlist (roster constants only). */
+const JOHN_ALIASES = ECOMMERCE_TRUSTED_LIVE_PUSH_EMAILS.filter(
+  (e) => !defaultLiveCatalogPushAllowlist().includes(e),
+);
 
 describe("Yardi + John RBAC: merchandising edit + live www push", () => {
   it("keeps Yardi on SuperAdmin emails and John on trusted live-push list", () => {
@@ -45,7 +53,7 @@ describe("Yardi + John RBAC: merchandising edit + live www push", () => {
     expect(canEditCatalogMerchandising({ email: "johnsamuel@primeview.com" })).toBe(true);
   });
 
-  it("allows Yardi (non-partner) and John (trusted partner) to push live www", () => {
+  it("allows Yardi (non-partner) to push live www; John (trusted partner) stays Staging-only", () => {
     expect(isPartnerSession({ email: "yardi@primeview.com", ghl_role: null })).toBe(
       false,
     );
@@ -56,16 +64,23 @@ describe("Yardi + John RBAC: merchandising edit + live www push", () => {
     expect(
       isPartnerSession({ email: "johns@primeview.com", ghl_role: "partner_ecommerce" }),
     ).toBe(true);
-    // …but trusted live-push still opens Production.
+    // …and the trusted roster no longer opens Production: only Rob, Mia and Yardi push live.
     expect(classifyWooTargetEnvironment("https://www.ccpatio.com")).toBe("Production");
     expect(canPushToLiveProduction({ email: "yardi@primeview.com" })).toBe(true);
-    expect(canPushToLiveProduction({ email: "john@ccpatio.com" })).toBe(true);
+    for (const email of ECOMMERCE_PORTAL_SUPERADMIN_EMAILS) {
+      expect(canPushToLiveProduction({ email }), "superadmin roster").toBe(true);
+    }
+    expect(JOHN_ALIASES).toHaveLength(3);
+    for (const email of JOHN_ALIASES) {
+      expect(canPushToLiveProduction({ email }), "john alias").toBe(false);
+      expect(canPushToLiveProduction({ email, ghl_role: "Designer" }), "john alias").toBe(false);
+    }
     expect(
       canPushToLiveProduction({
         email: "johns@primeview.com",
         ghl_role: "partner_ecommerce",
       }),
-    ).toBe(true);
+    ).toBe(false);
     expect(canPushToLiveProduction({ email: "agency@example.com" })).toBe(false);
   });
 
