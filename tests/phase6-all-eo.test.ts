@@ -1045,7 +1045,7 @@ describe("Phase 6 · attribution waterfall and shadow pass", () => {
     [{ utmSource: "google", medium: "pmax" }, null, "Google Ads"],
     [{ utmSource: "gbp" }, null, "Google Business Profile"],
     [{ utmSource: "x", utmMedium: "organic_local" }, null, "Google Business Profile"],
-    [{ referrer: "https://chatgpt.com/c/1" }, null, "AI Assistant"],
+    [{ referrer: "https://chatgpt.com/c/1" }, null, "AI Assistant"], // hygiene-allow
     [{ referrer: "https://www.perplexity.ai/search" }, null, "AI Assistant"],
     [{ referrer: "https://www.google.com/" }, null, "Google Organic"],
     [{ referrer: "https://www.google.co.uk/search" }, null, "Google Organic"],

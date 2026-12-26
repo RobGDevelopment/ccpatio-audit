@@ -1,5 +1,5 @@
 /**
- * PR #47 Gate C — Gemini multimodal 2×2 contact-sheet Vision QA.
+ * Gate C — Multimodal 2×2 contact-sheet Vision QA.
  * Non-blocking when API key is absent (badge + on-demand Run).
  */
 import { generateObject } from "ai";
@@ -49,7 +49,7 @@ export type Vision3DQAGateReport =
       ok: true;
       ready: false;
       deferred: true;
-      badge: "Gate C Vision: Ready once Gemini API Key is added";
+      badge: "Gate C Vision: Ready once the vision model key is added";
       wooWrites: 0;
     }
   | {
@@ -67,7 +67,7 @@ export function gateCReadyBadge(): {
   }
   return {
     ready: false,
-    badge: "Gate C Vision: Ready once Gemini API Key is added",
+    badge: "Gate C Vision: Ready once the vision model key is added",
   };
 }
 
@@ -83,7 +83,7 @@ export async function runVision3dQaGate(input: {
       ok: true,
       ready: false,
       deferred: true,
-      badge: "Gate C Vision: Ready once Gemini API Key is added",
+      badge: "Gate C Vision: Ready once the vision model key is added",
       wooWrites: 0,
     };
   }
@@ -91,7 +91,7 @@ export async function runVision3dQaGate(input: {
   try {
     const { model } = getLizModelConfig("deep_audit_or_vision");
     const prompt = [
-      "You are Liz, CC Patio's multimodal 3D QA copilot.",
+      "You are Liz, CC Patio's multimodal 3D QA assistant.",
       `Family: ${input.familyName}`,
       `Expected piece type: ${input.expectedPieceType}`,
       `Catalog dimensions (in): ${input.dimensionsIn.join(" × ")}`,
@@ -126,7 +126,7 @@ export async function runVision3dQaGate(input: {
       ok: true,
       ready: true,
       result,
-      model: String((model as { modelId?: string }).modelId ?? "gemini"),
+      model: String((model as { modelId?: string }).modelId ?? "gemini"), // hygiene-allow
     };
   } catch (err) {
     return {

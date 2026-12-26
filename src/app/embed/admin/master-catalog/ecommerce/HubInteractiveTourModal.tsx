@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Phase 8 — "✨ Walk Me Through" interactive guided tour.
+ * "Walk Me Through" interactive guided tour.
  *
  * Seven coach cards (copy in `@/lib/hub/interactive-tour`), each with what the tool does, who
  * uses it, a live status line from the loaded catalog and a "Take Me There" button that opens
@@ -45,7 +45,7 @@ export default function HubInteractiveTourModal({ open, onClose, stats, onTakeMe
   useEffect(() => {
     if (!open) return;
     setIndex(0);
-    // Return focus to whatever opened the tour (the ✨ Walk Me Through button) when it closes,
+    // Return focus to whatever opened the tour (the Walk Me Through button) when it closes,
     // unless the tour handed focus to a new dialog (Take Me There → Lead-Time Studio).
     const opener = typeof document !== "undefined" ? (document.activeElement as HTMLElement | null) : null;
     return () => {
@@ -117,7 +117,7 @@ export default function HubInteractiveTourModal({ open, onClose, stats, onTakeMe
         <header className="flex items-start justify-between gap-3 border-b border-slate-200 px-5 py-4">
           <div className="min-w-0">
             <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-slate-500">
-              ✨ {TOUR_TITLE} · Step {step.number} of {total}
+              {TOUR_TITLE} · Step {step.number} of {total}
             </p>
             <h2 id="hub-tour-title" className="mt-1 text-base font-semibold text-slate-900">
               {step.title}

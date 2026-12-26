@@ -37,7 +37,7 @@ function readSeoPrompt(data: unknown): SeoPromptInput {
 
 /**
  * Isolated from `publishApprovedProduct`. Not registered on `/api/inngest`.
- * Throttled so the OpenAI SEO assistant cannot ride the catalog publish saga.
+ * Throttled so the external LLM SEO assistant cannot ride the catalog publish saga.
  */
 export const suggestProductSeo = inngest.createFunction(
   {

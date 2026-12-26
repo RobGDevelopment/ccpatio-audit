@@ -24,6 +24,7 @@ import { and, eq } from "drizzle-orm";
 import { NonRetriableError, StepError } from "inngest";
 import { inngest } from "@/inngest/client";
 import { runKatanaStep } from "@/inngest/katana-step";
+import { logStructured } from "@/lib/log/structured";
 import { KATANA_TENANT_CONCURRENCY } from "@/server/sre/katana-throttle";
 import {
   createKatanaSalesOrder,
@@ -343,14 +344,11 @@ export async function runPathAReleaseSaga(params: {
   if (modes.ghlFactoryMode !== "live") {
     await step.run(`release-dry-run`, async () => {
       const items = await itemStore.listItemsForOpportunity(oppId);
-      console.log(
-        JSON.stringify({
-          tag: "path-a-release-dry-run",
-          oppId,
-          source: releaseEvent.source,
-          itemCount: items.length,
-        }),
-      );
+      logStructured("info", "path-a-release-dry-run", {
+        oppId,
+        source: releaseEvent.source,
+        itemCount: items.length,
+      });
       await sagaStore.setStep(
         PATH_A_SAGA_TYPE,
         oppId,

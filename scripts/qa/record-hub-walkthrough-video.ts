@@ -1,7 +1,7 @@
 /**
  * HD Hub walkthrough video (desktop Master Catalog + phone /m, both themes).
  *   --phase=7  Phase 7 tour (lead-time studio, drawer, Sync & Health plugin version).
- *   --phase=8  Phase 8 tour (System Pulse, Cascading Explorer, Studio View card, ✨ Walk Me Through,
+ *   --phase=8  Phase 8 tour (System Pulse, Cascading Explorer, Studio View card, Walk Me Through,
  *              visual Lead-Time Studio, drawer, Sync & Health live-actions zone), then /m.
  *
  * Usage (PowerShell 5.1, passive :3105 running with QA_EGRESS_BLOCK=1 and every *_MODE=log):

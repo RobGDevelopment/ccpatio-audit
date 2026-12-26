@@ -1,6 +1,6 @@
 /**
  * Phase 8 — "breathing living machine" desktop Hub UX: System Pulse, Cascading Explorer,
- * Studio View cards, visual Lead-Time Studio, Live Production Actions zone, ✨ Walk Me Through
+ * Studio View cards, visual Lead-Time Studio, Live Production Actions zone, Walk Me Through
  * tour and the O-6 email scrub. Pure / static tests only: no network, no live database.
  */
 import { execFileSync } from "node:child_process";
@@ -244,7 +244,7 @@ describe("Phase 8 · visual Lead-Time Studio (scope cards, picker, presets, badg
 
 /* ---------------------------------------------------------------- tour + brand boundary */
 
-describe("Phase 8 · ✨ Walk Me Through tour and CC Patio brand boundary", () => {
+describe("Phase 8 · Walk Me Through tour and CC Patio brand boundary", () => {
   const STATS: TourStats = {
     products: 120,
     collections: 14,

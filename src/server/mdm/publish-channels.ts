@@ -8,6 +8,7 @@
  */
 import { NonRetriableError } from "inngest";
 import { eq } from "drizzle-orm";
+import { logStructured } from "@/lib/log/structured";
 import { upsertCloverItem, CloverApiError } from "@/lib/clover-catalog";
 import {
   findVariantBySku,
@@ -265,15 +266,12 @@ export async function publishToWooCommerce(
   // enum, so there is no "practice" status to record — the row is left untouched.
   const lock = assertCatalogWriteAllowed();
   if (!lock.allowed) {
-    console.log(
-      JSON.stringify({
-        tag: "woo-catalog-containment",
-        mode: "practice",
-        dryRun: true,
-        globalSku,
-        reasons: lock.reasons,
-      }),
-    );
+    logStructured("info", "woo-catalog-containment", {
+      mode: "practice",
+      dryRun: true,
+      globalSku,
+      reasons: lock.reasons,
+    });
     return { skipped: true, externalId: existing?.external_id ?? "dry_run" };
   }
 

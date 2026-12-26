@@ -69,7 +69,7 @@ export function logStructured(
   });
   if (level === "error") console.error(line);
   else if (level === "warn") console.warn(line);
-  else console.log(line);
+  else console.log(line); // hygiene-allow
 }
 
 /**

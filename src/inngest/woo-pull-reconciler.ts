@@ -13,6 +13,7 @@
  */
 import { and, count, eq, gte, sql } from "drizzle-orm";
 import { inngest } from "@/inngest/client";
+import { logStructured } from "@/lib/log/structured";
 import { sendOhCrapAlert } from "@/server/alerts/oh-crap";
 import { getDb } from "@/server/db/client";
 import { portal_audit_log } from "@/server/db/schema";
@@ -254,9 +255,10 @@ export async function runWooPullReconciler(input: {
   const webhookHealth = await input.step.run("webhook-health", () => runWebhookHealth(deps));
 
   if (!scope.pullOrders) {
-    console.log(
-      JSON.stringify({ tag: "woo-reconciler-fail-safe", reason: scope.reason, orderMode: gates.orderMode }),
-    );
+    logStructured("info", "woo-reconciler-fail-safe", {
+      reason: scope.reason,
+      orderMode: gates.orderMode,
+    });
     return { ok: true as const, pullOrders: false as const, reason: scope.reason, webhookHealth };
   }
 

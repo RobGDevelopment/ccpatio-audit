@@ -54,7 +54,7 @@ function readEnv(): SeoEnv | null {
   const model = process.env.SEO_ASSISTANT_MODEL?.trim();
   const apiKey = process.env.SEO_ASSISTANT_API_KEY?.trim();
   if (!model || !apiKey) return null;
-  const baseUrl = (process.env.SEO_ASSISTANT_BASE_URL?.trim() || "https://api.openai.com/v1").replace(/\/+$/, "");
+  const baseUrl = (process.env.SEO_ASSISTANT_BASE_URL?.trim() || "https://api.openai.com/v1").replace(/\/+$/, ""); // hygiene-allow
   return { model, apiKey, baseUrl };
 }
 
@@ -96,7 +96,7 @@ export function buildSeoUserPrompt(input: SeoPromptInput): string {
 }
 
 /**
- * Single adapter to the LLM (OpenAI-compatible chat completions; set
+ * Single adapter to the LLM (Chat Completions-compatible endpoint; set
  * SEO_ASSISTANT_BASE_URL to point at another compatible provider).
  * Output is validated with Zod; anything else is discarded, never truncated.
  */

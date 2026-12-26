@@ -70,7 +70,7 @@ vi.mock("@/server/ecommerce/portal-audit-log", () => ({
 vi.mock("@/server/liz/vision3dQaGate", () => ({
   gateCReadyBadge: () => ({
     ready: false,
-    badge: "Gate C Vision: Ready once Gemini API Key is added",
+    badge: "Gate C Vision: Ready once the vision model key is added",
   }),
   runVision3dQaGate: (input: unknown) => h.vision(input),
 }));

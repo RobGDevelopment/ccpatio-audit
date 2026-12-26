@@ -1,5 +1,5 @@
 /**
- * PR #47 / #49 — Liz Google Gemini provider factory.
+ * Liz vision model provider factory.
  * Zero-code corporate handoff: rotate LIZ_GOOGLE_API_KEY / LIZ_DEFAULT_MODEL only.
  */
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
@@ -32,10 +32,10 @@ export function getLizModelConfig(tier: LizTaskTier) {
     tier === "deep_audit_or_vision"
       ? (process.env.LIZ_REASONING_MODEL ??
         process.env.LIZ_MODEL ??
-        "gemini-2.5-pro")
+        "gemini-2.5-pro") // hygiene-allow
       : (process.env.LIZ_FAST_MODEL ??
         process.env.LIZ_MODEL ??
-        "gemini-2.5-flash");
+        "gemini-2.5-flash"); // hygiene-allow
 
   return {
     model: google(modelId),

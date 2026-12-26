@@ -1,6 +1,6 @@
 /**
  * PR #47 — On-demand Gate C Liz Vision check.
- * Non-blocking when Gemini key absent. ZERO Woo writes.
+ * Non-blocking when the vision model key is absent. ZERO Woo writes.
  *
  * Phase 0 P0.2: staff-only (GHL embed principal allowed; partners 403). Image URLs
  * must be https on ccpatio.com or the Hub's Supabase public storage path, so the

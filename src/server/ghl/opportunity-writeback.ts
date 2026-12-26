@@ -5,6 +5,7 @@
  */
 import crypto from "node:crypto";
 import { and, eq } from "drizzle-orm";
+import { logStructured } from "@/lib/log/structured";
 import { getDb } from "@/server/db/client";
 import {
   custom_build_job_items,
@@ -151,14 +152,11 @@ export async function syncOpportunitySummaryToGhl(
 
   const mode = getModeFn();
   if (mode !== "live") {
-    console.log(
-      JSON.stringify({
-        tag: "path-a-ghl-sync-dry-run",
-        opportunityId,
-        length: summary.length,
-        contentHash: contentHash.slice(0, 16),
-      }),
-    );
+    logStructured("info", "path-a-ghl-sync-dry-run", {
+      opportunityId,
+      length: summary.length,
+      contentHash: contentHash.slice(0, 16),
+    });
     return { ok: true, contentHash, dryRun: true };
   }
 
