@@ -159,6 +159,8 @@ export type IntakeCommitTarget =
   | {
       ok: true;
       bucket: string;
+      /** Resolved intake folder prefix, e.g. `intake/renders/`. */
+      prefix: string;
       /** Public CDN URL may be minted (product-images / product-specs / cad-models only). */
       publicRead: boolean;
       /** Upper-cased subject segment (the Woo SKU the sign route was given). */
@@ -220,6 +222,7 @@ export function resolveIntakeCommitTarget(input: { bucket: unknown; path: unknow
   return {
     ok: true,
     bucket: expected,
+    prefix: `intake/${folder}/`,
     publicRead: isPublicStorageBucket(expected),
     subject,
     listingField,

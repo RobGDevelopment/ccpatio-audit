@@ -27,7 +27,9 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
 function toOpsPayload(hub: Awaited<ReturnType<typeof readShowroomSnapshotFromHub>>) {
-  const badge = resolveHubSyncBadge(hub.lastSyncedAt);
+  const badge = resolveHubSyncBadge(hub.lastSyncedAt, Date.now(), {
+    syncError: hub.syncErrored ? "sync_failed" : null,
+  });
   const warning = sanitizeShowroomSyncWarning(hub.error);
   return {
     ok: true as const,

@@ -175,7 +175,9 @@ export async function loadOpsKatanaInventory(input?: {
       });
     }
     const snapshot = await readShowroomSnapshotFromHub();
-    const badge = resolveHubSyncBadge(snapshot.lastSyncedAt);
+    const badge = resolveHubSyncBadge(snapshot.lastSyncedAt, Date.now(), {
+      syncError: snapshot.syncErrored ? "sync_failed" : null,
+    });
     const filter = input?.typeFilter ?? "all";
     const rows = snapshot.rows
       .filter((row) => matchesTypeFilter(row.itemType, filter))
@@ -205,6 +207,7 @@ export type SalesInventoryResult =
       warning: string | null;
       elapsedMs: number;
       badge: HubSyncBadge;
+      syncErrored?: boolean;
       backgroundSyncQueued: boolean;
       tabCounts: Partial<Record<ShowroomSalesTab, number>>;
       certifiedTotalCount: number;
@@ -264,7 +267,9 @@ export async function loadShowroomSalesInventory(input?: {
       readShowroomSnapshotFromHub(),
       loadActiveHoldsForSales(),
     ]);
-    const badge = resolveHubSyncBadge(snapshot.lastSyncedAt);
+    const badge = resolveHubSyncBadge(snapshot.lastSyncedAt, Date.now(), {
+      syncError: snapshot.syncErrored ? "sync_failed" : null,
+    });
     let backgroundSyncQueued = false;
     if (badge.shouldQueueBackgroundSync) {
       // Never await Katana — fire-and-forget deduped sync only.
@@ -331,6 +336,7 @@ export async function loadShowroomSalesInventory(input?: {
       warning: sanitizeShowroomSyncWarning(snapshot.error),
       elapsedMs: Date.now() - started,
       badge,
+      syncErrored: snapshot.syncErrored,
       backgroundSyncQueued,
       tabCounts,
       certifiedTotalCount,

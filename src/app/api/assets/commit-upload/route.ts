@@ -359,6 +359,19 @@ export async function POST(request: Request) {
     }
 
     if (target.kind === "finish_swatch") {
+      const { stripPublicImageOnCommit } = await import("@/server/assets/public-image-commit");
+      const stripOutcome = await stripPublicImageOnCommit({
+        bucket: target.bucket,
+        path: target.path,
+        bytes: downloadedBytes,
+      });
+      if (!stripOutcome.ok) {
+        return bad(stripOutcome.status, stripOutcome.reason);
+      }
+      downloadedBytes = stripOutcome.bytes;
+      sha256Hex = stripOutcome.sha256Hex;
+      byteSize = stripOutcome.byteSize;
+
       const subject = await resolveFinishSubject(String(body.sku));
       if (!subject) return bad(404, `Unknown finish SKU ${String(body.sku)}`);
       if (!subject.registered) await ensureFinishAssetRow(subject);

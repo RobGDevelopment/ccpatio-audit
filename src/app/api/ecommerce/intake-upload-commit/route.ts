@@ -146,8 +146,31 @@ export async function POST(request: Request) {
     const info = await getStorageObjectInfo(bucket, objectPath);
     if (!info) return bad(404, "Uploaded object not found in storage");
     const cleanUrl = target.publicRead ? getPublicObjectUrl(bucket, objectPath) : null;
+    let effectiveSha256 = sha256;
+    let effectiveByteSize = info.size ?? null;
+    let effectiveContentType = info.contentType ?? null;
+
+    if (target.prefix === "intake/finish/" || target.prefix === "intake/renders/") {
+      const { stripPublicImageOnCommit } = await import("@/server/assets/public-image-commit");
+      const stripOutcome = await stripPublicImageOnCommit({ bucket, path: objectPath });
+      if (!stripOutcome.ok) {
+        return bad(stripOutcome.status, stripOutcome.reason);
+      }
+      if (stripOutcome.kind === "stripped") {
+        effectiveSha256 = stripOutcome.sha256Hex;
+        effectiveByteSize = stripOutcome.byteSize;
+        effectiveContentType = stripOutcome.contentType;
+      } else if (stripOutcome.kind === "clean") {
+        effectiveSha256 = sha256 ?? stripOutcome.sha256Hex;
+        effectiveByteSize = stripOutcome.byteSize;
+        effectiveContentType = stripOutcome.contentType ?? effectiveContentType;
+      }
+    }
+
     const publicUrl =
-      cleanUrl && sha256 ? `${cleanUrl}${cleanUrl.includes("?") ? "&" : "?"}v=${sha256.slice(0, 8)}` : cleanUrl;
+      cleanUrl && effectiveSha256
+        ? `${cleanUrl}${cleanUrl.includes("?") ? "&" : "?"}v=${effectiveSha256.slice(0, 8)}`
+        : cleanUrl;
 
     let listing: ListingPersistResult | null = null;
     if (body.attachToListing === true) {
@@ -167,9 +190,9 @@ export async function POST(request: Request) {
       bucket,
       path: objectPath,
       publicUrl,
-      byteSize: info.size ?? null,
-      contentType: info.contentType ?? null,
-      sha256,
+      byteSize: effectiveByteSize,
+      contentType: effectiveContentType,
+      sha256: effectiveSha256,
       actor: auth.actor,
       listing,
     });

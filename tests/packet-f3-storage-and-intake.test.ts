@@ -60,9 +60,28 @@ vi.mock("@/server/db/client", () => ({ getDb: () => h.db }));
 vi.mock("@/server/assets/asset-studio-auth", () => ({
   authenticateAssetStudioRequest: async () => ({ ok: true, actor: "qa-embed" }),
 }));
+// Valid 1x1 transparent PNG (no EXIF/XMP/IPTC metadata).
+const CLEAN_1X1_PNG = new Uint8Array(
+  Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+    "base64",
+  ),
+);
+
 vi.mock("@/lib/supabase-storage", () => ({
   getStorageObjectInfo: async () => h.state.storageInfo,
   getPublicObjectUrl: (bucket: string, path: string) => `https://cdn.test/storage/v1/object/public/${bucket}/${path}`,
+  getVaultStorage: () => ({
+    download: async () => ({ bytes: CLEAN_1X1_PNG, contentType: "image/png" }),
+    remove: async () => undefined,
+  }),
+  getSupabaseAdmin: () => ({
+    storage: {
+      from: () => ({
+        upload: async () => ({ error: null }),
+      }),
+    },
+  }),
 }));
 vi.mock("@/server/ecommerce/portal-audit-log", () => ({
   writePortalAuditEntry: async (entry: Record<string, unknown>) => {

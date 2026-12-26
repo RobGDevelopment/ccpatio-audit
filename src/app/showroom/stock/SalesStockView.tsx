@@ -75,6 +75,8 @@ function formatSyncedAt(iso: string | null): string {
 export function SalesStockView({
   initialCards,
   initialSyncedAt,
+  initialBadge,
+  initialSyncError,
   initialTab = SHOWROOM_DEFAULT_SALES_TAB,
   initialTabCounts,
   initialCertifiedCount,
@@ -84,6 +86,8 @@ export function SalesStockView({
 }: {
   initialCards?: SalesStockCard[];
   initialSyncedAt?: string | null;
+  initialBadge?: HubSyncBadge;
+  initialSyncError?: string | null;
   initialTab?: ShowroomSalesTab;
   initialTabCounts?: Partial<Record<ShowroomSalesTab, number>>;
   initialCertifiedCount?: number;
@@ -114,7 +118,10 @@ export function SalesStockView({
     initialSyncedAt ?? null,
   );
   const [badge, setBadge] = useState<HubSyncBadge>(() =>
-    resolveHubSyncBadge(initialSyncedAt ?? null),
+    initialBadge ??
+    resolveHubSyncBadge(initialSyncedAt ?? null, undefined, {
+      syncError: initialSyncError ?? null,
+    }),
   );
   const [refreshing, setRefreshing] = useState(false);
   const [backgroundSyncing, setBackgroundSyncing] = useState(false);
@@ -172,7 +179,11 @@ export function SalesStockView({
         })
           .then((res) => {
             if (!res.ok) return;
-            const nextBadge = res.badge ?? resolveHubSyncBadge(res.syncedAt);
+            const nextBadge =
+              res.badge ??
+              resolveHubSyncBadge(res.syncedAt, undefined, {
+                syncError: res.syncErrored ? "sync_failed" : (res.warning ?? null),
+              });
             const advanced = Boolean(
               res.syncedAt &&
               baselineSyncedAt &&
@@ -245,7 +256,13 @@ export function SalesStockView({
           setCertifiedCount(result.certifiedTotalCount);
         }
         setSyncedAt(result.syncedAt);
-        const nextBadge = result.badge ?? resolveHubSyncBadge(result.syncedAt);
+        const nextBadge =
+          result.badge ??
+          resolveHubSyncBadge(result.syncedAt, undefined, {
+            syncError: result.syncErrored
+              ? "sync_failed"
+              : (result.warning ?? null),
+          });
         setBadge(nextBadge);
         const safeWarn = sanitizeShowroomSyncWarning(result.warning);
         setMessage(
