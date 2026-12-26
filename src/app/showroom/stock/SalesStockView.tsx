@@ -314,7 +314,7 @@ export function SalesStockView({
   );
 
   const queueBackgroundRefresh = useCallback(async () => {
-    // Snapshot already fresh (<30m) — never leave a stuck "Updating…" beside Green.
+    // Snapshot already fresh (<195 minutes, matching HUB_SYNC_FRESH_MS) — never leave a stuck "Updating…" beside Green.
     if (badge.tone === "green" && !badge.shouldQueueBackgroundSync) return;
     setRefreshing(true);
     setErrorBanner(null);
@@ -343,7 +343,7 @@ export function SalesStockView({
   ]);
 
   /**
-   * One-shot mount auto-refresh: when the hydrated snapshot is >30m stale
+   * One-shot mount auto-refresh: when the hydrated snapshot is >195 minutes stale
    * (`badge.shouldQueueBackgroundSync`), quietly queue a background Katana sync so the
    * "Syncing live Katana stock in background…" pill shows and flips to green on completion.
    */
