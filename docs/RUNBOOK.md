@@ -49,12 +49,12 @@
 1. Open `/m/apps` and inspect the **Feeds** and **Sentinel** cards. The daily SEO probe cron runs at `13:00` UTC (`06:00 America/Phoenix`, `src/inngest/sentinel-seo-daily.ts:3`, `SENTINEL_SEO_DAILY_CRON` at `:12`).
 2. Clear hard-block readiness codes first, then `seo_*` warnings.
 3. Check open `dlq_events` grouped by `function_id` via `scripts/audit/preflight-qbo-and-integrations-golive.ts`.
-4. Inspect the showroom stock badge color on `/showroom/stock` and `/m/apps`:
+4. Inspect the showroom stock badge color on `/showroom` (Stock tab), `/embed/showroom`, and `/m/apps`:
    - **Green:** Fresh within `195` minutes (`HUB_SYNC_FRESH_MS`, one 180-minute Katana heartbeat cron + 15-minute grace).
    - **Amber:** Missed one cycle (`195–375` minutes); background re-sync is queued automatically.
    - **Red:** Stale (`> 375` minutes) or `syncError` present, indicating a failed Katana sync.
 5. Review Google Merchant Center feed diagnostics (`/m/apps` Feeds card) for item count shifts or new `shipping_*` / price-floor warnings.
-6. Check `OH_CRAP_ADMIN_EMAIL` for any `system.health.ping` (`06:00` daily token check) `401`/`403` alerts across Katana, WooCommerce, or Clover.
+6. Check `OH_CRAP_ADMIN_EMAIL` for any `system.health.ping` (`06:00` UTC / `23:00` MST prior evening daily token check) `401`/`403` alerts across Katana, WooCommerce, or Clover.
 7. Record one concise ops log line per finding.
 
 ---
@@ -101,14 +101,14 @@ Rotate at most **one** integration credential per evening maintenance window. Ne
   - `CLOVER_API_TOKEN` + `CLOVER_MERCHANT_ID`: Clover Dashboard -> issue new token -> update Vercel -> redeploy -> revoke old token.
   - `SKETCHUP_WEBHOOK_SECRET`: Update Vercel and the SketchUp exporter config to the matching random secret -> redeploy.
   - `RESEND_API_KEY` / `INNGEST_EVENT_KEY` / `INNGEST_SIGNING_KEY` / `POSTGRES_URL`: Rotate in provider dashboard -> update Vercel -> redeploy.
-- **Admin Passkey & Session Secrets:** Rotate the short admin passkey secret or `PIM_SESSION_SECRET` during a low-traffic window, redeploy Vercel, and verify `/m` and `/admin` sign-in.
+- **Admin Passkey & Session Secrets:** Rotate the short admin passkey secret or `PIM_SESSION_SECRET` during a low-traffic window, redeploy Vercel, and verify `/m` and `/admin/quarantine` sign-in.
 
 ---
 
 ## 8. Five-Minute Rollbacks
 
 - **WordPress Plugin (v1.8.23 -> v1.8.22):**
-  1. Upload the rollback zip (`output/wp-cutover/ccpatio-hub-shipping-v1.8.22.zip`) in WP Admin -> Plugins -> Add New -> Replace current.
+  1. Upload the rollback zip (`output/wp-cutover/ccpatio-hub-shipping-v1.8.22-ROLLBACK.zip`) in WP Admin -> Plugins -> Add New -> Replace current.
   2. Run **NitroPack -> Purge Cache (All Pages)**.
   3. Run `npx dotenv -e .env.local -- npx tsx scripts/audit/verify-live-v1823.ts --bust=1822` (expect build `1.8.22`).
   4. Re-enable SASWP Product / WooCommerce Product schema types and Rank Math LLMs Txt if previously disabled.
@@ -132,10 +132,10 @@ Every reader `file:line` below is verified against `src/` on `main`:
 | `ORDER_PIPELINE_MODE` | `src/env.ts:24`, `src/server/pipeline/ledger-mode.ts:36,43` | `log` | `live` |
 | `CATALOG_PUBLISH_MODE` | `src/env.ts:23`, `src/server/catalog/publish-guard.ts:40` | `log` | `live` |
 | `WOO_CATALOG_PUBLISH_MODE` | `src/env.ts:31`, `src/server/catalog/publish-guard.ts:41` | `log` | `live` |
-| `FEDEX_SHIP_PROFILE_BASIS_MODE` | `src/server/ecommerce/build-dims.ts:189` | `legacy_double_pad` | `auto` |
+| `FEDEX_SHIP_PROFILE_BASIS_MODE` | `src/server/ecommerce/build-dims.ts:189` | unset = `auto`; rollback = `legacy_double_pad` | `auto` |
 | `WOO_DISPATCH_WRITEBACK_MODE` | `src/server/woocommerce/order-writeback.ts:29` | `off` (QA) / unset (`note_only`) | `note_only` or `status_and_note` per owner decision |
 | `QBO_BILL_CUTOVER_DATE` | `src/server/katana/po-receipt-ledger.ts:629` | unset (parks all) | `2026-12-27` |
-| `LEDGER_COMPANY_TIMEZONE` | `src/env.ts:55`, `src/server/katana/po-receipt-ledger.ts:776` | `America/Phoenix` | `America/Phoenix` |
+| `LEDGER_COMPANY_TIMEZONE` | `src/env.ts:55`, `src/server/katana/po-receipt-ledger.ts:776` | Required (`America/Phoenix`); unset/invalid = config error (fail-closed) | `America/Phoenix` |
 | `KATANA_PO_BILL_ACCOUNTING_MODE` | `src/server/katana/po-receipt-ledger.ts:699` | `fy2026_vendor_cogs` | `perpetual_raw_materials_319` (after A-2 PASS) |
 | `QBO_BILL_LANE_MODE` | `src/server/katana/po-receipt-ledger.ts:617` | `log` | `live` (after canary) |
 | `DEPOSIT_RELIEF_CUTOVER_DATE` | `src/server/ledger/deposit-relief-gate.ts:105` | `2027-01-01` | `2026-12-27` |
@@ -302,7 +302,7 @@ Contact branching tags: `E-Commerce`, `Factory Will Call Phoenix`, `FedEx LTL`, 
 ### Data Governance & Useful Ops URLs
 
 - **Hub tables (`sku_mappings`, `product_bom`, `product_intake`, `channel_sync`, etc.):** Accessed server-side via `POSTGRES_URL` (Drizzle). Keep RLS enabled on exposed Supabase schemas, do not expose Hub tables on public PostgREST Data API for broad client access, and keep the Supabase service-role key strictly server-side.
-- **Useful ops paths:** `/admin/quarantine`, `/admin/dictionary`, `/m/apps`, `/mission-control`, `/showroom/stock`, `/api/health` (`{ status, db, inngest }`, zero secrets).
+- **Useful ops paths:** `/admin/quarantine`, `/admin/dictionary`, `/m/apps`, `/mission-control`, `/showroom` (Stock tab), `/embed/showroom`, `/api/health` (`{ status, db, inngest }`, zero secrets).
 
 ---
 
