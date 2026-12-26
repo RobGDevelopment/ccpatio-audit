@@ -2,7 +2,7 @@
  * Portal black-box activity log + 1-click undo engine.
  * Additive metal-white-ux-undo-log-and-restore phase.
  */
-import { and, desc, eq, ilike, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, desc, eq, ilike, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { getDb } from "@/server/db/client";
 import {
   cad_asset_revisions,
@@ -109,6 +109,7 @@ export type PortalActionType =
   | "qc_notepad_note_reopened"
   | "woo_size_family_membership_set"
   | "woo_size_family_membership_cleared"
+  | "woo_site_truth_snapshot"
   | "audit_undo_executed"
   | "audit_batch_undo_executed";
 
@@ -119,6 +120,7 @@ export type PortalEntityType =
   | "resolution"
   | "woo_sync"
   | "woo_credentials"
+  | "woo_site_truth"
   | "partner_access"
   | "hub_health"
   | "woo_order"
@@ -243,6 +245,9 @@ export async function listPortalAuditEntries(filters: PortalAuditListFilters = {
     } else {
       clauses.push(eq(portal_audit_log.actor_label, actorFilter));
     }
+  }
+  if (filters.actionType !== "woo_site_truth_snapshot") {
+    clauses.push(ne(portal_audit_log.action_type, "woo_site_truth_snapshot"));
   }
   if (filters.actionType && filters.actionType !== "all") {
     clauses.push(eq(portal_audit_log.action_type, filters.actionType));

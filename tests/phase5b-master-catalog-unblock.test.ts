@@ -880,14 +880,20 @@ describe("Stage 4 R2 · /api/ecommerce/portal-staging-push has the same merchand
 
 describe("Stage 4 R3 · commit-upload fails closed when an image master cannot be inspected", () => {
   it("an undownloadable cad-models JPEG / PNG / WebP is removed and refused (502), never registered with GPS", () => {
-    const src = read("src/app/api/assets/commit-upload/route.ts");
-    const failClosed = src.indexOf("!downloadedBytes &&");
+    const route = read("src/app/api/assets/commit-upload/route.ts");
+    expect(route).toContain('target.kind === "product_3d"');
+    expect(route).toContain('target.bucket === "cad-models"');
+    expect(route).toContain("/\\.(jpe?g|png|webp)$/i.test(target.path)");
+    expect(route).toContain("stripPublicImageOnCommit");
+
+    const helper = read("src/server/assets/public-image-commit.ts");
+    const failClosed = helper.indexOf("if (!bytes)");
     expect(failClosed).toBeGreaterThan(-1);
-    const block = src.slice(failClosed, failClosed + 600);
-    expect(block).toContain("/\\.(jpe?g|png|webp)$/i.test(target.path)");
-    expect(block).toContain(".remove(target.bucket, target.path)");
-    expect(block).toContain("bad(\n        502,");
-    expect(failClosed).toBeLessThan(src.indexOf('import("@/server/assets/image-master-strip")'));
+    const block = helper.slice(failClosed, failClosed + 450);
+    expect(block).toContain("/\\.(jpe?g|png|webp)$/i.test(input.path)");
+    expect(block).toContain("remove(input.bucket, input.path)");
+    expect(block).toContain("status: 502");
+    expect(failClosed).toBeLessThan(helper.indexOf("stripImageMasterMetadata("));
   });
 });
 
@@ -938,9 +944,13 @@ describe("Phase 5.1 · server-side EXIF / GPS strip for cad-models image masters
 
   it("commit-upload runs the strip for product_3d images on cad-models before registering", () => {
     const route = read("src/app/api/assets/commit-upload/route.ts");
-    expect(route).toContain('target.kind === "product_3d" && target.bucket === "cad-models" && downloadedBytes');
-    expect(route).toContain("stripImageMasterMetadata(downloadedBytes)");
-    expect(route).toContain("upsert: true");
+    expect(route).toContain('target.kind === "product_3d"');
+    expect(route).toContain('target.bucket === "cad-models"');
+    expect(route).toContain("stripPublicImageOnCommit");
+
+    const helper = read("src/server/assets/public-image-commit.ts");
+    expect(helper).toContain("stripImageMasterMetadata(bytes)");
+    expect(helper).toContain("upsert: true");
   });
 });
 

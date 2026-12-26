@@ -84,8 +84,16 @@ export type HubShowroomSnapshot = {
   lastSyncedAt: string | null;
   stale: boolean;
   error: string | null;
+  syncErrored: boolean;
   rowCount: number;
 };
+
+/** True when `last_error` carries a real sync failure (excludes null/blank and the `syncing...` lease marker). */
+export function isSyncErrorMarker(raw: string | null | undefined): boolean {
+  const trimmed = raw?.trim();
+  if (!trimmed) return false;
+  return !/^syncing/i.test(trimmed);
+}
 
 function num(value: string | number | null | undefined): number {
   const n = Number(value ?? 0);
@@ -121,12 +129,17 @@ export async function readShowroomSnapshotFromHub(): Promise<HubShowroomSnapshot
     .limit(1);
   const rows = await db.select().from(katana_showroom_snapshot);
   const lastSyncedAt = meta?.last_synced_at?.toISOString?.() ?? null;
-  const badge = resolveHubSyncBadge(lastSyncedAt);
+  const rawLastError = meta?.last_error ?? null;
+  const syncErrored = isSyncErrorMarker(rawLastError);
+  const badge = resolveHubSyncBadge(lastSyncedAt, Date.now(), {
+    syncError: syncErrored ? "sync_failed" : null,
+  });
   return {
     rows: rows.map(rowFromDb),
     lastSyncedAt,
     stale: badge.tone !== "green" || !lastSyncedAt,
-    error: sanitizeShowroomSyncWarning(meta?.last_error ?? null),
+    error: sanitizeShowroomSyncWarning(rawLastError),
+    syncErrored,
     rowCount: rows.length,
   };
 }
@@ -295,6 +308,7 @@ export async function persistShowroomSnapshot(
       lastSyncedAt: snapshot.syncedAt,
       stale: snapshot.stale,
       error: sanitizeShowroomSyncWarning(safeError),
+      syncErrored: isSyncErrorMarker(safeError),
       rowCount: snapshot.rows.length,
     };
   } catch (err) {
@@ -523,7 +537,12 @@ export async function refreshShowroomSnapshotFromKatana(options?: {
       await bumpSyncMeta({ lastError: safeMessage }).catch(() => undefined);
       const hub = await readShowroomSnapshotFromHub();
       if (hub.rows.length > 0) {
-        return { ...hub, stale: true, error: sanitizeShowroomSyncWarning(safeMessage) };
+        return {
+          ...hub,
+          stale: true,
+          error: sanitizeShowroomSyncWarning(safeMessage),
+          syncErrored: isSyncErrorMarker(safeMessage) || hub.syncErrored,
+        };
       }
       throw err;
     } finally {

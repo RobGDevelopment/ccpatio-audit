@@ -17,6 +17,7 @@ import {
   type SalesStockCard,
   type ShowroomSalesTab,
 } from "@/server/showroom/sales-projection";
+import type { HubSyncBadge } from "@/server/stock/hub-sync-freshness";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -63,6 +64,8 @@ export default async function EmbedShowroomPage({
 
   let initialCards: SalesStockCard[] = [];
   let initialSyncedAt: string | null = null;
+  let initialBadge: HubSyncBadge | undefined;
+  let initialSyncError: string | null = null;
   let initialTabCounts: Partial<Record<ShowroomSalesTab, number>> | undefined;
   let initialCertifiedCount: number | undefined;
   try {
@@ -73,6 +76,8 @@ export default async function EmbedShowroomPage({
     if (snapshot.ok) {
       initialCards = snapshot.cards;
       initialSyncedAt = snapshot.syncedAt;
+      initialBadge = snapshot.badge;
+      initialSyncError = snapshot.syncErrored ? "sync_failed" : null;
       initialTabCounts = snapshot.tabCounts;
       initialCertifiedCount = snapshot.certifiedTotalCount;
     }
@@ -86,6 +91,8 @@ export default async function EmbedShowroomPage({
         <SalesStockView
           initialCards={initialCards}
           initialSyncedAt={initialSyncedAt}
+          initialBadge={initialBadge}
+          initialSyncError={initialSyncError}
           initialTab={SHOWROOM_DEFAULT_SALES_TAB}
           initialTabCounts={initialTabCounts}
           initialCertifiedCount={initialCertifiedCount}

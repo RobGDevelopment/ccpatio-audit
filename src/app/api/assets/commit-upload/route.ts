@@ -26,7 +26,6 @@ import {
 import {
   getPublicObjectUrl,
   getStorageObjectInfo,
-  getSupabaseAdmin,
   getVaultStorage,
 } from "@/lib/supabase-storage";
 
@@ -311,54 +310,36 @@ export async function POST(request: Request) {
     if (
       target.kind === "product_3d" &&
       target.bucket === "cad-models" &&
-      !downloadedBytes &&
-      /\.(jpe?g|png|webp)$/i.test(target.path)
+      (downloadedBytes !== null || /\.(jpe?g|png|webp)$/i.test(target.path))
     ) {
-      await getVaultStorage()
-        .remove(target.bucket, target.path)
-        .catch(() => undefined);
-      return bad(
-        502,
-        "Could not check this photo for camera location data, so it was not saved. Please try again.",
-      );
-    }
-    if (target.kind === "product_3d" && target.bucket === "cad-models" && downloadedBytes) {
-      const { stripImageMasterMetadata } = await import("@/server/assets/image-master-strip");
-      let stripped: Awaited<ReturnType<typeof stripImageMasterMetadata>>;
-      try {
-        stripped = await stripImageMasterMetadata(downloadedBytes);
-      } catch {
-        await getVaultStorage()
-          .remove(target.bucket, target.path)
-          .catch(() => undefined);
-        return bad(
-          422,
-          "Could not read this photo to remove its camera location data, so it was not saved. Export a fresh JPEG, PNG or WebP and try again.",
-        );
+      const { stripPublicImageOnCommit } = await import("@/server/assets/public-image-commit");
+      const stripOutcome = await stripPublicImageOnCommit({
+        bucket: target.bucket,
+        path: target.path,
+        bytes: downloadedBytes,
+      });
+      if (!stripOutcome.ok) {
+        return bad(stripOutcome.status, stripOutcome.reason);
       }
-      if (stripped.kind === "stripped") {
-        const { error: rewriteError } = await getSupabaseAdmin()
-          .storage.from(target.bucket)
-          .upload(target.path, stripped.bytes, {
-            upsert: true,
-            contentType: stripped.contentType,
-          });
-        if (rewriteError) {
-          await getVaultStorage()
-            .remove(target.bucket, target.path)
-            .catch(() => undefined);
-          return bad(
-            502,
-            "Could not save the photo after removing its camera location data, so it was not saved. Please try again.",
-          );
-        }
-        downloadedBytes = new Uint8Array(stripped.bytes);
-        sha256Hex = createHash("sha256").update(stripped.bytes).digest("hex");
-        byteSize = stripped.bytes.byteLength;
-      }
+      downloadedBytes = stripOutcome.bytes;
+      sha256Hex = stripOutcome.sha256Hex;
+      byteSize = stripOutcome.byteSize;
     }
 
     if (target.kind === "finish_swatch") {
+      const { stripPublicImageOnCommit } = await import("@/server/assets/public-image-commit");
+      const stripOutcome = await stripPublicImageOnCommit({
+        bucket: target.bucket,
+        path: target.path,
+        bytes: downloadedBytes,
+      });
+      if (!stripOutcome.ok) {
+        return bad(stripOutcome.status, stripOutcome.reason);
+      }
+      downloadedBytes = stripOutcome.bytes;
+      sha256Hex = stripOutcome.sha256Hex;
+      byteSize = stripOutcome.byteSize;
+
       const subject = await resolveFinishSubject(String(body.sku));
       if (!subject) return bad(404, `Unknown finish SKU ${String(body.sku)}`);
       if (!subject.registered) await ensureFinishAssetRow(subject);

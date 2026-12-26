@@ -62,6 +62,8 @@ import {
   sentinelPostSyncFamilyScan,
 } from "./sentinel-scan";
 import { sentinelSeoDailyProbe } from "./sentinel-seo-daily";
+import { wooSiteTruthSnapshot } from "./woo-site-truth-snapshot";
+import { publicImageExifSweeper } from "./public-image-exif-sweeper";
 import {
   KATANA_CATALOG_BG_CONCURRENCY,
   KATANA_TENANT_CONCURRENCY,
@@ -922,6 +924,8 @@ export const inngestFunctions = [
   sentinelPostSyncFamilyScan,
   sentinelDailyPhase1Sweep,
   sentinelSeoDailyProbe,
+  wooSiteTruthSnapshot,
+  publicImageExifSweeper,
 ];
 
 export { katanaCatalogReconcile, opsKeepaliveMonitor, retryUndeliveredAlerts };

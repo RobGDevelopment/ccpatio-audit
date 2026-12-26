@@ -255,6 +255,40 @@ export interface SiteReviewItem {
   price: number | null;
   dims: Dims3 | null;
   bodyText: string | null;
+  seoDescription?: string | null;
+}
+
+export type ReviewSiteTruthSource = "harvest" | "snapshot";
+const WOO_SITE_TRUTH_SNAPSHOT_ACTION = "woo_site_truth_snapshot";
+export const SNAPSHOT_MAX_AGE_MS = 36 * 60 * 60 * 1000;
+const SNAPSHOT_SEO_COVERAGE_THRESHOLD = 0.8;
+
+export interface WooSiteTruthSnapshotItem {
+  sku: string;
+  regular_price?: string | number | null;
+  rank_math_description?: string | null;
+}
+
+export interface WooSiteTruthSnapshotPayload {
+  generatedAt: string | null;
+  items: WooSiteTruthSnapshotItem[];
+}
+
+export function resolveReviewSiteTruthSource(
+  env: Record<string, string | undefined> = process.env,
+): ReviewSiteTruthSource {
+  return env.REVIEW_SITE_TRUTH_SOURCE?.trim().toLowerCase() === "snapshot" ? "snapshot" : "harvest";
+}
+
+function isSiteTruthSnapshotFresh(
+  generatedAt: string | null | undefined,
+  nowMs: number = Date.now(),
+  maxAgeMs: number = SNAPSHOT_MAX_AGE_MS,
+): boolean {
+  if (!generatedAt) return false;
+  const ts = new Date(generatedAt).getTime();
+  if (!Number.isFinite(ts)) return false;
+  return nowMs - ts <= maxAgeMs;
 }
 
 export interface SiteTruth {
@@ -336,6 +370,62 @@ export function siteTruthFromHarvest(harvest: HarvestTruth | null): SiteTruth {
     if (c.readOnlyPrices && item.price == null) item.price = posNum(c.readOnlyPrices.livePrice);
   }
   return { items, seoMetaAvailable: false, generatedAt: harvest?.generatedAt ?? null };
+}
+
+/** Website-side values per SKU from the scheduled WooCommerce snapshot row, layered onto harvest truth. */
+export function siteTruthFromSnapshot(
+  snapshot: WooSiteTruthSnapshotPayload | null,
+  baseHarvest?: SiteTruth | null,
+): SiteTruth {
+  const items = new Map<string, SiteReviewItem>();
+  if (baseHarvest) {
+    for (const [key, item] of baseHarvest.items) {
+      items.set(key, { ...item });
+    }
+  }
+  const snapshotSkus = new Map<string, boolean>();
+  for (const row of snapshot?.items ?? []) {
+    const key = typeof row?.sku === "string" ? row.sku.trim().toUpperCase() : "";
+    if (!key) continue;
+    const price = posNum(row.regular_price);
+    const seoDesc = textOrNull(row.rank_math_description);
+    const seenInSnapshot = snapshotSkus.has(key);
+    if (!seenInSnapshot) {
+      snapshotSkus.set(key, Boolean(seoDesc));
+    } else if (seoDesc && !snapshotSkus.get(key)) {
+      snapshotSkus.set(key, true);
+    }
+    const prev = items.get(key);
+    if (!prev) {
+      items.set(key, {
+        globalSku: key,
+        name: null,
+        price,
+        dims: null,
+        bodyText: null,
+        seoDescription: seoDesc,
+      });
+    } else if (!seenInSnapshot) {
+      // Layer snapshot price & SEO description onto harvest truth while preserving dims & bodyText.
+      if (price != null) prev.price = price;
+      if (seoDesc != null) prev.seoDescription = seoDesc;
+    } else {
+      if (prev.price == null) prev.price = price;
+      if (!prev.seoDescription && seoDesc) prev.seoDescription = seoDesc;
+    }
+  }
+  const total = snapshotSkus.size;
+  let withDescription = 0;
+  for (const hasDesc of snapshotSkus.values()) {
+    if (hasDesc) withDescription += 1;
+  }
+  const seoMetaAvailable =
+    total > 0 && withDescription / total >= SNAPSHOT_SEO_COVERAGE_THRESHOLD;
+  return {
+    items,
+    seoMetaAvailable,
+    generatedAt: snapshot?.generatedAt ?? null,
+  };
 }
 
 function proposeSeoDescription(row: HubReviewRow): string {
@@ -506,6 +596,50 @@ export function buildReviewQueue(input: {
       }
     }
 
+    // (b2) website SEO meta descriptions (only when the scheduled snapshot has >=80% SEO coverage)
+    if (input.site.seoMetaAvailable) {
+      const siteSeo = textOrNull(site.seoDescription);
+      if (!siteSeo) {
+        const proposed = proposeSeoDescription(row);
+        cards.seo_woo_blank.push(
+          makeCard({
+            bucket: "seo_woo_blank",
+            globalSku: sku,
+            field: "seo_description",
+            before: null,
+            proposed,
+            liveValue: null,
+            operatorLocked: locked.has("seo_description"),
+            listingId: row.listingId,
+            title,
+            meta: {
+              proposedChars: proposed.length,
+              proposedEllipsis: isLegacyTruncatedSeoDescription(proposed),
+            },
+          }),
+        );
+      } else if (isLegacyTruncatedSeoDescription(siteSeo)) {
+        const proposed = proposeSeoDescription(row);
+        cards.seo_woo_ellipsis.push(
+          makeCard({
+            bucket: "seo_woo_ellipsis",
+            globalSku: sku,
+            field: "seo_description",
+            before: siteSeo,
+            proposed,
+            liveValue: siteSeo,
+            operatorLocked: locked.has("seo_description"),
+            listingId: row.listingId,
+            title,
+            meta: {
+              proposedChars: proposed.length,
+              proposedEllipsis: isLegacyTruncatedSeoDescription(proposed),
+            },
+          }),
+        );
+      }
+    }
+
     // (a) website shows crate size + size mismatches
     if (site.dims) {
       const { netText, basis } = hubNetDims(row);
@@ -664,10 +798,51 @@ export async function loadDecidedCardKeys(db: QueueDb = getDb()): Promise<Set<st
   return out;
 }
 
+async function loadLatestSiteTruthSnapshot(
+  db: QueueDb = getDb(),
+): Promise<WooSiteTruthSnapshotPayload | null> {
+  const [row] = await db
+    .select({
+      createdAt: portal_audit_log.created_at,
+      afterState: portal_audit_log.after_state,
+    })
+    .from(portal_audit_log)
+    .where(eq(portal_audit_log.action_type, WOO_SITE_TRUTH_SNAPSHOT_ACTION))
+    .orderBy(desc(portal_audit_log.created_at))
+    .limit(1);
+  if (!row) return null;
+  const state = (row.afterState ?? {}) as Record<string, unknown>;
+  const generatedAt =
+    typeof state.generatedAt === "string" && state.generatedAt.trim()
+      ? state.generatedAt.trim()
+      : row.createdAt?.toISOString?.() ?? null;
+  const rawItems = Array.isArray(state.items) ? state.items : [];
+  const items: WooSiteTruthSnapshotItem[] = [];
+  for (const entry of rawItems) {
+    if (!entry || typeof entry !== "object") continue;
+    const rec = entry as Record<string, unknown>;
+    const sku = typeof rec.sku === "string" ? rec.sku.trim() : "";
+    if (!sku) continue;
+    items.push({
+      sku,
+      regular_price:
+        typeof rec.regular_price === "string" || typeof rec.regular_price === "number"
+          ? rec.regular_price
+          : null,
+      rank_math_description:
+        typeof rec.rank_math_description === "string" ? rec.rank_math_description : null,
+    });
+  }
+  return { generatedAt, items };
+}
+
 export type ReviewQueueDeps = {
   loadHubRows?: () => Promise<HubReviewRow[]>;
   loadHarvest?: () => HarvestTruth | null;
+  loadSnapshot?: () => Promise<WooSiteTruthSnapshotPayload | null>;
   loadDecided?: () => Promise<Set<string>>;
+  env?: Record<string, string | undefined>;
+  nowMs?: number;
 };
 
 export type LoadedReviewQueue =
@@ -676,11 +851,23 @@ export type LoadedReviewQueue =
 
 export async function loadReviewQueue(deps: ReviewQueueDeps = {}): Promise<LoadedReviewQueue> {
   try {
-    const [hubRows, decided] = await Promise.all([
+    const source = resolveReviewSiteTruthSource(deps.env);
+    const [hubRows, decided, snapshot] = await Promise.all([
       (deps.loadHubRows ?? (() => loadHubReviewRows()))(),
       (deps.loadDecided ?? (() => loadDecidedCardKeys()))(),
+      source === "snapshot"
+        ? (deps.loadSnapshot ?? (() => loadLatestSiteTruthSnapshot()))()
+        : Promise.resolve(null),
     ]);
-    const site = siteTruthFromHarvest((deps.loadHarvest ?? loadCachedHarvestTruth)());
+    const nowMs = deps.nowMs ?? Date.now();
+    const useSnapshot =
+      source === "snapshot" &&
+      snapshot !== null &&
+      isSiteTruthSnapshotFresh(snapshot.generatedAt, nowMs);
+    const harvestSite = siteTruthFromHarvest((deps.loadHarvest ?? loadCachedHarvestTruth)());
+    const site = useSnapshot
+      ? siteTruthFromSnapshot(snapshot, harvestSite)
+      : harvestSite;
     return {
       status: "ok",
       queue: buildReviewQueue({ hubRows, site, decidedKeys: decided }),

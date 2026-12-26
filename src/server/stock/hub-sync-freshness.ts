@@ -86,7 +86,9 @@ export function resolveHubSyncBadge(
     label: "Hub synced",
     statusLabel: "Snapshot Stale — Refresh",
     showRefreshButton: true,
-    shouldQueueBackgroundSync: true,
+    // Purely age-based: a persistent sync error on a fresh snapshot shows red + manual Refresh,
+    // but must never auto-queue a background Katana sync on page view.
+    shouldQueueBackgroundSync: ageMs > HUB_SYNC_FRESH_MS,
   };
 }
 

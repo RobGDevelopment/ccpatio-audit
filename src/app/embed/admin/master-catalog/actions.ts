@@ -8860,7 +8860,7 @@ export async function getExecutiveStackHealthAction(
     const { resolveHubSyncBadge, HUB_SYNC_STALE_MS } = await import(
       "@/server/stock/hub-sync-freshness"
     );
-    const { SHOWROOM_SYNC_META_ID, expireStaleShowroomSyncLock } = await import(
+    const { SHOWROOM_SYNC_META_ID, expireStaleShowroomSyncLock, isSyncErrorMarker } = await import(
       "@/server/stock/showroom-snapshot"
     );
     const { deriveKatanaStackLamp } = await import(
@@ -8873,7 +8873,9 @@ export async function getExecutiveStackHealthAction(
       .where(eq(katana_sync_meta.id, SHOWROOM_SYNC_META_ID))
       .limit(1);
     const lastSyncedAt = syncMeta?.last_synced_at?.toISOString?.() ?? null;
-    const badge = resolveHubSyncBadge(lastSyncedAt);
+    const badge = resolveHubSyncBadge(lastSyncedAt, Date.now(), {
+      syncError: isSyncErrorMarker(syncMeta?.last_error) ? "sync_failed" : null,
+    });
     let bucketHealth: {
       tokensAvailable: number;
       cooldownMs: number;
