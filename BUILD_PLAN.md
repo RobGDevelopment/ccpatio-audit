@@ -85,7 +85,7 @@ Give Mia a Hub **Layout Preview** where she can compare three real storefront cu
 - `src/app/embed/admin/master-catalog/ecommerce/actions.ts` — get/set + preview bundle actions
 - `src/server/ecommerce/woo-pull-feed.ts` — `_ccpatio_storefront_layout`
 - `src/server/ecommerce/primeview-handoff-ssot.ts` + Partner handoff client
-- `BUILD_PLAN.md` / `PROJECT_STATE.md` / `.cursor/phase.lock` / `.cursor/aar.json` / `docs/plans/PHASE_A6_STOREFRONT_LAYOUT_SELECTOR.md`
+- `BUILD_PLAN.md` / `PROJECT_STATE.md` / `docs/plans/PHASE_A6_STOREFRONT_LAYOUT_SELECTOR.md`
 
 ### Verification (complete · audit-gap cure re-cert)
 

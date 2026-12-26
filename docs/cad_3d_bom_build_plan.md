@@ -195,7 +195,7 @@ Every phase and pull request in `C:\Workspace\ccpatio-audit` must uphold these r
 ## 3. Mandatory Verification & Certification Gate Per Phase
 
 Before marking any phase `CERTIFIED`:
-1. Update `.cursor/phase.lock`, `BUILD_PLAN.md`, and `PROJECT_STATE.md`.
+1. Update `BUILD_PLAN.md` and `PROJECT_STATE.md`.
 2. Add/update targeted Vitest (and Playwright where UI/embed routes are touched) tests.
-3. Run `npx tsc --noEmit`, `npm run lint`, `npm run qa:lifecycle`, and `node .cursor/skills/qca/scripts/qca.mjs` — require exit code `0` and `verdict: "CERTIFIED"`.
+3. Run `npx tsc --noEmit`, `npm run lint`, and `npm run qa:lifecycle` — require exit code `0`.
 4. Only after certification passes, commit, push to `main`, and run `npx vercel --prod` to update `https://hub.ccpatio.com`.

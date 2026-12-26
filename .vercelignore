@@ -4,7 +4,6 @@ _ARCHIVE_TO_REMOVE_/
 # Dev / tooling
 .github/
 .vscode/
-.cursor/
 
 # Docs not required at runtime (kept in repo for reference)
 /docs/
