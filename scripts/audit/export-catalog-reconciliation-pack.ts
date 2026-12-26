@@ -16,6 +16,7 @@ import postgres from "postgres";
 import {
   loadReviewQueue,
   type HubReviewRow,
+  type LoadedReviewQueue,
 } from "../../src/server/ecommerce/catalog-review-queue";
 import {
   blockedSkusFromQueue,
@@ -96,6 +97,71 @@ type SqlTx = postgres.TransactionSql;
 
 const SECTION_C_WOO_IDS = ["27754", "27767", "27927", "28202", "28262", "28288", "29163"];
 const SECTION_F_WOO_IDS = ["30749", "28227", "27945"];
+
+export type SectionHSelection = {
+  feedItemsTotal: number;
+  missingShippingRows: Array<
+    [
+      string,
+      string,
+      string,
+      string,
+      boolean,
+      number | string,
+      number | string,
+      number | string,
+      number | string,
+      boolean,
+      string,
+      string,
+    ]
+  >;
+};
+
+/**
+ * Selects Section H feed rows missing crated shipping dims, matching production
+ * `loadPublicCatalog` fail-closed semantics when `blockedSkusFromQueue` returns `null`.
+ */
+export function selectSectionHMissingShippingRows(
+  publicRows: PublicCatalogRow[],
+  loadedQueue: LoadedReviewQueue,
+): SectionHSelection {
+  const blockedSkus = blockedSkusFromQueue(loadedQueue);
+  if (blockedSkus === null) {
+    throw new Error(
+      "Section H aborted: blockedSkusFromQueue returned null (review queue unreadable; production feed publishes 0 items).",
+    );
+  }
+  const catalogView = buildPublicCatalogView(publicRows, blockedSkus);
+  const publicRowByFeedSku = new Map<string, PublicCatalogRow>();
+  for (const r of publicRows) {
+    const key = (r.wooSku?.trim() || r.globalSku).trim().toUpperCase();
+    if (!publicRowByFeedSku.has(key)) publicRowByFeedSku.set(key, r);
+  }
+  const missingShippingItems = catalogView.items.filter(
+    (item) => item.crated == null || item.crated.weightLb == null,
+  );
+  return {
+    feedItemsTotal: catalogView.items.length,
+    missingShippingRows: missingShippingItems.map((item) => {
+      const r = publicRowByFeedSku.get(item.sku.toUpperCase());
+      return [
+        r?.globalSku ?? item.sku,
+        r?.wooSku ?? item.sku,
+        r?.wooProductId ?? (item.wooProductId !== null ? String(item.wooProductId) : ""),
+        r?.productName ?? item.title,
+        r?.freightAutoDerived ?? false,
+        r?.shipLengthIn ?? "",
+        r?.shipWidthIn ?? "",
+        r?.shipHeightIn ?? "",
+        r?.shipWeightLb ?? "",
+        false,
+        "",
+        "",
+      ];
+    }),
+  };
+}
 
 async function runExport(tx: SqlTx, outDir: string): Promise<Record<string, number>> {
   const roRows = (await tx.unsafe("show transaction_read_only")) as Array<{
@@ -600,16 +666,7 @@ async function runExport(tx: SqlTx, outDir: string): Promise<Record<string, numb
     loadHubRows: async () => hubReviewRows,
     loadDecided: async () => decidedKeys,
   });
-  const blockedSkus = blockedSkusFromQueue(loadedQueue) ?? new Set<string>();
-  const catalogView = buildPublicCatalogView(publicRows, blockedSkus);
-  const publicRowByFeedSku = new Map<string, PublicCatalogRow>();
-  for (const r of publicRows) {
-    const key = (r.wooSku?.trim() || r.globalSku).trim().toUpperCase();
-    if (!publicRowByFeedSku.has(key)) publicRowByFeedSku.set(key, r);
-  }
-  const missingShippingItems = catalogView.items.filter(
-    (item) => item.crated == null || item.crated.weightLb == null,
-  );
+  const sectionH = selectSectionHMissingShippingRows(publicRows, loadedQueue);
 
   writeFileSync(
     join(outDir, "section-h-feed-missing-shipping.csv"),
@@ -628,28 +685,12 @@ async function runExport(tx: SqlTx, outDir: string): Promise<Record<string, numb
         "decision",
         "note",
       ],
-      missingShippingItems.map((item) => {
-        const r = publicRowByFeedSku.get(item.sku.toUpperCase());
-        return [
-          r?.globalSku ?? item.sku,
-          r?.wooSku ?? item.sku,
-          r?.wooProductId ?? (item.wooProductId !== null ? String(item.wooProductId) : ""),
-          r?.productName ?? item.title,
-          r?.freightAutoDerived ?? false,
-          r?.shipLengthIn ?? "",
-          r?.shipWidthIn ?? "",
-          r?.shipHeightIn ?? "",
-          r?.shipWeightLb ?? "",
-          false,
-          "",
-          "",
-        ];
-      }),
+      sectionH.missingShippingRows,
     ),
     "utf8",
   );
-  counts.feedItemsTotal = catalogView.items.length;
-  counts.sectionH = missingShippingItems.length;
+  counts.feedItemsTotal = sectionH.feedItemsTotal;
+  counts.sectionH = sectionH.missingShippingRows.length;
 
   // Section I: FAQ template for the top 20 parents
   const rowsIRaw = (await tx`
@@ -738,7 +779,7 @@ async function runExport(tx: SqlTx, outDir: string): Promise<Record<string, numb
     `| E | \`section-e-28199.csv\` | ${counts.sectionE} | #28199 lookup across \`sku_mappings.woo_product_id\`, \`sku_mappings.attributes->>'woo_variation_id'\`, \`ecommerce_listings.product_url\`, and Taylor Chair SKU/slug (\`FIN-TAY-DIN-CHA-24X23\` / \`taylor-chair\`; note \`schema.ts\` stores \`woo_product_id\` on \`sku_mappings\` with no separate \`woo_variation_id\` column). Fill \`decision\` and \`note\`. |`,
     `| F | \`section-f-orphans-and-30749-28227-27945.csv\` | ${counts.sectionF} | #30749, #28227, #27945 plus \`sku_mappings\` rows without active \`ecommerce_listings\`. Fill \`decision\` and \`note\`. |`,
     `| G | \`section-g-fin-brv-swg-72x12-photo.csv\` | ${counts.sectionG} | \`FIN-BRV-SWG-72X12\` hero/gallery photo check. Fill \`decision\` and \`note\`. |`,
-    `| H | \`section-h-feed-missing-shipping.csv\` | ${counts.sectionH} | Public catalog feed items (out of ${counts.feedItemsTotal} items selected by \`buildPublicCatalogView\` + \`loadReviewQueue\`) missing crated \`shipping_*\` dims or \`ship_weight_lb\`. Fill \`decision\` and \`note\`. |`,
+    `| H | \`section-h-feed-missing-shipping.csv\` | ${counts.sectionH} | Public catalog feed items (out of ${counts.feedItemsTotal} items selected by \`buildPublicCatalogView\` + \`loadReviewQueue\`; fail-closed: aborts if \`blockedSkusFromQueue\` returns \`null\`) missing crated \`shipping_*\` dims or \`ship_weight_lb\`. Fill \`decision\` and \`note\`. |`,
     `| I | \`section-i-top20-parents-faq-template.csv\` | ${counts.sectionI} | Top 20 active \`phase_1\` Woo parent products for FAQ authoring (\`question_1..3\`, \`answer_1..3\`, \`decision\`, \`note\`). |`,
     "",
   ];

@@ -4,9 +4,13 @@ import { describe, expect, it } from "vitest";
 import {
   evaluateQboCoaIdentity,
   parseUtcIsoMs,
+  queryWebhookLagRows,
   summarizeWebhookLagMinutes,
   type QboAccountSummary,
 } from "../scripts/audit/preflight-qbo-and-integrations-golive";
+import { selectSectionHMissingShippingRows } from "../scripts/audit/export-catalog-reconciliation-pack";
+import { loadReviewQueue } from "../src/server/ecommerce/catalog-review-queue";
+import type { PublicCatalogRow } from "../src/server/seo/public-catalog-feeds";
 
 const ROOT = process.cwd();
 const read = (rel: string): string => readFileSync(join(ROOT, rel), "utf8");
@@ -128,7 +132,22 @@ describe("Wave 1 read-only audit scripts static guards", () => {
     expect(src).not.toContain("last_error");
     expect(src).toContain("buildPublicCatalogView");
     expect(src).toContain("loadReviewQueue");
+    expect(src).toContain("selectSectionHMissingShippingRows");
   });
+
+  it.each(ALL_AUDITED_SCRIPTS)(
+    "%s has no JS-eaten single-backslash regex escapes inside tx/sqlTag template literals",
+    (relPath) => {
+      const src = read(relPath);
+      const txTemplates = [...src.matchAll(/(?:tx|sqlTag)`([\s\S]*?)`/g)];
+      for (const match of txTemplates) {
+        const body = match[1] ?? "";
+        expect(body).not.toMatch(/\\d|\\s|\\w|\\\./);
+        expect(body).not.toContain("^d");
+        expect(body).not.toContain(":\\d");
+      }
+    },
+  );
 
   it("verify-live-v1823.ts supports --bust and 8000ms Playwright navigation", () => {
     const src = read("scripts/audit/verify-live-v1823.ts");
@@ -169,6 +188,95 @@ describe("Preflight I-1b UTC lag calculation (TZ-invariant)", () => {
       if (prevTz === undefined) delete process.env.TZ;
       else process.env.TZ = prevTz;
     }
+  });
+
+  it("preserves POSIX regex character classes in the cooked I-1b SQL string and matches sample date_created_gmt formats", async () => {
+    let cookedSql = "";
+    await queryWebhookLagRows((strings) => {
+      cookedSql = strings.join("?");
+      return Promise.resolve([]);
+    });
+
+    expect(cookedSql).toContain("[0-9]{4}-[0-9]{2}-[0-9]{2}");
+    expect(cookedSql).toContain("event_name like '%order.created%'");
+    expect(cookedSql).not.toContain("^d");
+    expect(cookedSql).not.toContain(":d");
+    expect(cookedSql).not.toMatch(/\\d|\\\./);
+
+    const regexMatches = [...cookedSql.matchAll(/~\s*'([^']+)'/g)].map((m) => m[1]!);
+    expect(regexMatches).toHaveLength(2);
+    const fullTimestampRe = new RegExp(regexMatches[0]!);
+    const tzSuffixRe = new RegExp(regexMatches[1]!);
+
+    expect(fullTimestampRe.test("2026-12-26T10:15:30")).toBe(true);
+    expect(tzSuffixRe.test("2026-12-26T10:15:30")).toBe(false);
+
+    expect(fullTimestampRe.test("2026-12-26T10:15:30.123Z")).toBe(true);
+    expect(tzSuffixRe.test("2026-12-26T10:15:30.123Z")).toBe(true);
+
+    expect(fullTimestampRe.test("2026-12-26 10:15:30+00:00")).toBe(true);
+    expect(tzSuffixRe.test("2026-12-26 10:15:30+00:00")).toBe(true);
+
+    expect(fullTimestampRe.test("d2026-12-26T10:15:30")).toBe(false);
+    expect(fullTimestampRe.test("not-a-date")).toBe(false);
+  });
+});
+
+describe("Catalog reconciliation Section H fail-closed guard", () => {
+  const sampleRow: PublicCatalogRow = {
+    globalSku: "FIN-TST-CHA-24X24",
+    wooSku: "FIN-TST-CHA-24X24",
+    productName: "Test Lounge Chair",
+    storefrontDisplayTitle: "Test Lounge Chair",
+    slug: "test-lounge-chair",
+    productUrl: "https://www.ccpatio.com/product/test-lounge-chair/",
+    collectionLabel: "Test",
+    aluminumMsrp: "1499.00",
+    launchPhase: "phase_1",
+    marketingDescription: "Test outdoor chair.",
+    seoDescription: "Test outdoor chair.",
+    galleryImageUrls: ["https://www.ccpatio.com/wp-content/uploads/test.jpg"],
+    faqs: [],
+    videoUrl: null,
+    isActive: true,
+    archivedAt: null,
+    wooProductId: "99001",
+    vendorName: "CC Patio",
+    fgcImageUrl: null,
+    legacyLength: null,
+    legacyDepth: null,
+    legacyHeight: null,
+    legacyWeight: null,
+    overallWidthIn: 24,
+    overallDepthIn: 24,
+    overallHeightIn: 32,
+    diameterIn: null,
+    netWeightLbs: 35,
+    shipLengthIn: null,
+    shipWidthIn: null,
+    shipHeightIn: null,
+    shipWeightLb: null,
+    freightAutoDerived: false,
+  };
+
+  it("throws explicit fail-closed error when blockedSkusFromQueue returns null instead of returning all active listings", () => {
+    expect(() =>
+      selectSectionHMissingShippingRows([sampleRow], { status: "unavailable" }),
+    ).toThrow(
+      "Section H aborted: blockedSkusFromQueue returned null (review queue unreadable; production feed publishes 0 items).",
+    );
+  });
+
+  it("returns active feed items missing crated shipping dims when review queue is ok", async () => {
+    const okQueue = await loadReviewQueue({
+      loadHubRows: async () => [],
+      loadHarvest: () => null,
+      loadDecided: async () => new Set(),
+    });
+    const result = selectSectionHMissingShippingRows([sampleRow], okQueue);
+    expect(result.feedItemsTotal).toBe(1);
+    expect(result.missingShippingRows).toHaveLength(1);
+    expect(result.missingShippingRows[0]?.[0]).toBe("FIN-TST-CHA-24X24");
   });
 });
 

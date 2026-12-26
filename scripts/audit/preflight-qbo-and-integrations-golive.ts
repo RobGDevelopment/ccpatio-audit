@@ -371,6 +371,45 @@ export function summarizeWebhookLagMinutes(rows: readonly WebhookLagRow[]): {
   return { samples: lagsMin.length, lagsMin, medianLag, maxLag };
 }
 
+export type SqlTaggedQueryRunner = (
+  strings: TemplateStringsArray,
+  ...values: readonly never[]
+) => PromiseLike<unknown>;
+
+/**
+ * Queries the last 20 Woo `order.created` webhook rows with SQL-computed UTC lag.
+ * Uses `[0-9]` and `[.]` instead of `\d` / `\.` so JS tagged-template escaping never
+ * strips backslashes before Postgres evaluates the POSIX regex.
+ */
+export function queryWebhookLagRows(sqlTag: SqlTaggedQueryRunner): PromiseLike<unknown> {
+  return sqlTag`
+    select
+      extract(
+        epoch from (
+          (created_at at time zone 'UTC') -
+          case
+            when (payload->>'date_created_gmt') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?(Z|[+-][0-9]{2}:?[0-9]{2})?$'
+            then
+              case
+                when (payload->>'date_created_gmt') ~ '(Z|[+-][0-9]{2}:?[0-9]{2})$'
+                then (payload->>'date_created_gmt')::timestamptz
+                else ((payload->>'date_created_gmt')::timestamp at time zone 'UTC')
+              end
+            else null
+          end
+        )
+      ) / 60.0 as lag_min,
+      to_char(created_at, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as created_at_utc_iso,
+      payload->>'id' as woo_order_id,
+      payload->>'date_created_gmt' as date_created_gmt
+    from incoming_webhooks
+    where source = 'woocommerce'
+      and event_name like '%order.created%'
+    order by created_at desc
+    limit 20
+  `;
+}
+
 async function runAccountingChecks(
   tx: SqlTx,
   expectLive: boolean,
@@ -669,32 +708,9 @@ async function runAccountingChecks(
   });
 
   // I-1b: Woo webhook lag (last 20 order.created rows; computed in SQL in UTC)
-  const webhookLagRows = (await tx`
-    select
-      extract(
-        epoch from (
-          (created_at at time zone 'UTC') -
-          case
-            when (payload->>'date_created_gmt') ~ '^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:?\d{2})?$'
-            then
-              case
-                when (payload->>'date_created_gmt') ~ '(Z|[+-]\d{2}:?\d{2})$'
-                then (payload->>'date_created_gmt')::timestamptz
-                else ((payload->>'date_created_gmt')::timestamp at time zone 'UTC')
-              end
-            else null
-          end
-        )
-      ) / 60.0 as lag_min,
-      to_char(created_at, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as created_at_utc_iso,
-      payload->>'id' as woo_order_id,
-      payload->>'date_created_gmt' as date_created_gmt
-    from incoming_webhooks
-    where source = 'woocommerce'
-      and event_name like '%order.created%'
-    order by created_at desc
-    limit 20
-  `) as Array<WebhookLagRow & { woo_order_id: string | null }>;
+  const webhookLagRows = (await queryWebhookLagRows(tx)) as Array<
+    WebhookLagRow & { woo_order_id: string | null }
+  >;
   const { samples: lagSamples, lagsMin, medianLag, maxLag } = summarizeWebhookLagMinutes(webhookLagRows);
   record({
     id: "I-1b",

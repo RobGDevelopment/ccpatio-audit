@@ -158,7 +158,7 @@ Contact branching tags: `E-Commerce`, `Factory Will Call Phoenix`, `FedEx LTL`, 
 
 | Variable | Reader (`file:line`) | Safe / Default | Production Target |
 | :--- | :--- | :--- | :--- |
-| `ORDER_PIPELINE_MODE` | `src/env.ts:24`, `src/server/pipeline/ledger-mode.ts` | `log` | `live` |
+| `ORDER_PIPELINE_MODE` | `src/env.ts:24`, `src/server/pipeline/ledger-mode.ts:36,43` | `log` | `live` |
 | `CATALOG_PUBLISH_MODE` | `src/env.ts:23`, `src/server/catalog/publish-guard.ts:40` | `log` | `live` |
 | `WOO_CATALOG_PUBLISH_MODE` | `src/env.ts:31`, `src/server/catalog/publish-guard.ts:41` | `log` | `live` |
 | `FEDEX_SHIP_PROFILE_BASIS_MODE` | `src/server/ecommerce/build-dims.ts:189` | `legacy_double_pad` | `auto` |
@@ -167,16 +167,16 @@ Contact branching tags: `E-Commerce`, `Factory Will Call Phoenix`, `FedEx LTL`, 
 | `LEDGER_COMPANY_TIMEZONE` | `src/env.ts:55`, `src/server/katana/po-receipt-ledger.ts:776` | `America/Phoenix` | `America/Phoenix` |
 | `KATANA_PO_BILL_ACCOUNTING_MODE` | `src/server/katana/po-receipt-ledger.ts:699` | `fy2026_vendor_cogs` | `perpetual_raw_materials_319` (after A-2 PASS) |
 | `QBO_BILL_LANE_MODE` | `src/server/katana/po-receipt-ledger.ts:617` | `log` | `live` (after canary) |
-| `DEPOSIT_RELIEF_CUTOVER_DATE` | `src/server/ledger/deposit-relief-gate.ts:100` | `2027-01-01` | `2026-12-27` |
-| `DEPOSIT_RELIEF_MODE` | `src/server/ledger/deposit-relief-gate.ts:75` | `log` | `live` (with `ORDER_PIPELINE_MODE=live`) |
-| `ALERT_RETRY_MODE` | `src/inngest/alert-retry.ts:33` | `log` | `live` (after `RESEND_API_KEY` + Bucket 2 suppress) |
+| `DEPOSIT_RELIEF_CUTOVER_DATE` | `src/server/ledger/deposit-relief-gate.ts:102` | `2027-01-01` | `2026-12-27` |
+| `DEPOSIT_RELIEF_MODE` | `src/server/ledger/deposit-relief-gate.ts:77` | `log` | `live` (with `ORDER_PIPELINE_MODE=live`) |
+| `ALERT_RETRY_MODE` | `src/inngest/alert-retry.ts:36` | `log` | `live` (after `RESEND_API_KEY` + Bucket 2 suppress) |
 | `HUB_FEATURE_GATE_MODE` | `src/server/staff/staff-access.ts:56` | `log` | `enforce` |
 | `GHL_STAFF_OFFBOARD_SYNC_MODE` | `src/server/staff/ghl-offboard-policy.ts:20` | `log` | `live` |
 | `MOBILE_ORDER_OPS_WRITE_MODE` | `src/server/orders/mobile-order-ops-service.ts:104` | `log` | `live` (with `MOBILE_DELIVERY_PILOT=1`) |
 | `QBO_LEDGER_KILL_SWITCH` | `src/server/pipeline/ledger-mode.ts:51` | unset / `false` | unset (`true` = emergency stop) |
-| `ALL_EO_MODE` | `src/env.ts`, `src/server/seo/*` | `log` | `live` |
+| `ALL_EO_MODE` | `src/server/seo/all-eo-entity-graph.ts:26` | `log` | `live` |
 | `ENABLE_STANDALONE_EMAIL_OTP` | `src/server/staff/staff-auth.ts:575` | `false` / unset | `"1"` (when Resend ready) |
 | `REVIEW_SITE_TRUTH_SOURCE` | `(planned — PR #1)` (`src/server/ecommerce/catalog-review-queue.ts`) | `harvest` | `snapshot` (Wave 4) |
 | `WOO_SITE_TRUTH_SNAPSHOT_MODE` | `(planned — PR #1)` (`src/inngest/woo-site-truth-snapshot.ts`) | `off` | `live` (Wave 3) |
 | `PUBLIC_IMAGE_EXIF_SWEEP_MODE` | `(planned — PR #1)` (`src/inngest/public-image-exif-sweeper.ts`) | `off` | `live` (Wave 3) |
-| `PHOTO_COMMIT_MODE` | `src/app/api/assets/commit-upload/route.ts` | strip on commit | strip on commit (`direct` = emergency only) |
+| `PHOTO_COMMIT_MODE` | `src/server/assets/photo-pipeline.ts:79-80` (called from `src/app/showroom/actions.ts:286,333`) | strip on commit | strip on commit (`direct` = emergency only) |
