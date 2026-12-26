@@ -150,7 +150,11 @@ import {
   seedEcommerceFinishAssets,
   updateFinishAsset,
 } from "@/server/assets/finish-assets";
-import { syncW3dSwatchesAfterFinishChange } from "@/server/shipping/w3d-swatch-sync";
+import {
+  resolveW3dSwatchSyncBaseUrl,
+  resolveW3dSwatchSyncMode,
+  syncW3dSwatchesAfterFinishChange,
+} from "@/server/shipping/w3d-swatch-sync";
 import {
   canAccessEcommercePortal,
   canAccessFullMasterCatalog,
@@ -273,7 +277,11 @@ import {
   redactListingForPartner,
 } from "@/server/ecommerce/partner-portal-access";
 import { upgradeToVerifiedCatalogApprover } from "@/server/staff/staff-auth";
-import { resolveLiveCatalogPushTrust } from "@/server/ecommerce/live-push-trust";
+import {
+  liveCatalogPushBlockReason,
+  liveCatalogPushDeniedMessage,
+  resolveLiveCatalogPushAccess,
+} from "@/server/ecommerce/live-push-trust";
 import {
   CUSTOMER_DOCUMENT_MAX_BYTES,
   filterDocumentsForProduct,
@@ -349,6 +357,24 @@ async function resolveApproverSession(
 ): Promise<PimSession | null> {
   const base = await resolvePortalSession(embedToken);
   return upgradeToVerifiedCatalogApprover(base, sessionCanApproveProducts);
+}
+
+/**
+ * Finish edits save for every editor. Only the live-push allowlist (or a verified Staging
+ * target) also pushes the swatch registry to the live WordPress store; anyone else leaves the
+ * live swatches untouched until one of them syncs.
+ */
+async function syncW3dSwatchesAfterFinishChangeFor(
+  session: PimSession | null,
+  row: Parameters<typeof syncW3dSwatchesAfterFinishChange>[0],
+): Promise<void> {
+  if (resolveW3dSwatchSyncMode() === "live") {
+    const blocked = await liveCatalogPushBlockReason(session, {
+      targetHost: resolveW3dSwatchSyncBaseUrl(),
+    });
+    if (blocked) return;
+  }
+  await syncW3dSwatchesAfterFinishChange(row);
 }
 
 const INTERNAL_OPERATOR_ONLY_ERROR =
@@ -3701,13 +3727,12 @@ export async function pushSkuToWoo(
       error: CATALOG_PRACTICE_MESSAGE,
     };
   }
-  // Partners are staging-only unless on the trusted live-push allowlist
-  // (Yardi SuperAdmin emails + John's aliases). Handoff-minted SuperAdmin-roster
-  // identities (partner_ecommerce claim) stay staging-only — isTrustedLivePushSession.
-  // Phase 5.1 Stage 4 (R1): the 5 named catalog approvers push live once their identity
-  // is verified (Hub login, or a verified Staff Sign-In approver token) — live-push-trust.
+  // Only the live-push allowlist (Rob, Mia, Yardi; verified Hub login or Staff Sign-In) may
+  // write to Production. Everyone else, partners included, is a Staging-only actor: refused
+  // here before any Woo I/O unless the active store is a verified Staging host, and flagged to
+  // pushParentToWoo so the write path refuses Production on its own as well.
   let partnerActor = false;
-  if (isPartnerSession(session) && !(await resolveLiveCatalogPushTrust(session)).trusted) {
+  if (!(await resolveLiveCatalogPushAccess(session)).allowed) {
     partnerActor = true;
     try {
       const { hydrateWooConnectionFromDb } = await import(
@@ -3725,7 +3750,7 @@ export async function pushSkuToWoo(
     if (blockReason) {
       return {
         ok: false as const,
-        error: blockReason,
+        error: liveCatalogPushDeniedMessage(session),
       };
     }
   }
@@ -3810,7 +3835,8 @@ export async function pushSkuToWoo(
       return { ok: false as const, practice: true as const, error: CATALOG_PRACTICE_MESSAGE };
     }
     if (error instanceof Error && error.name === "PartnerProductionWriteError") {
-      return { ok: false as const, error: error.message };
+      // A refused Production write is not a sync failure: no writeback, no failed row.
+      return { ok: false as const, error: liveCatalogPushDeniedMessage(session) };
     }
     await writebackWooProductIds({
       childSkus: built.childSkus,
@@ -3829,6 +3855,9 @@ export async function syncApprovedToWoo(skus: string[], embedToken?: string | nu
   if (!assertCatalogWriteAllowed().allowed) {
     return { ok: false as const, practice: true as const, error: CATALOG_PRACTICE_MESSAGE };
   }
+  // Refuse once, before any Woo I/O, instead of failing every SKU in the batch.
+  const liveBlock = await liveCatalogPushBlockReason(session);
+  if (liveBlock) return { ok: false as const, error: liveBlock };
   // One store-units fetch per sync invocation; parents at concurrency 4.
   resetWooStoreUnitsMemo();
   await fetchWooStoreUnits().catch(() => undefined);
@@ -5493,7 +5522,7 @@ export async function disableFinishRowForPortal(
       field: "ecommerce_finish_assets.uploaded_by",
       newValue: row.uploaded_by,
     });
-    await syncW3dSwatchesAfterFinishChange(row);
+    await syncW3dSwatchesAfterFinishChangeFor(session, row);
     revalidatePath("/embed/admin/master-catalog");
     return { ok: true, asset: toFinishAssetView(row) };
   } catch (error: unknown) {
@@ -5524,7 +5553,7 @@ export async function addFinishRowForPortal(input: {
       field: "ecommerce_finish_assets",
       newValue: JSON.stringify({ sku: row.sku, displayName: name, locked: isFinishSkuLocked(row.sku) }),
     });
-    await syncW3dSwatchesAfterFinishChange(row);
+    await syncW3dSwatchesAfterFinishChangeFor(session, row);
     revalidatePath("/embed/admin/master-catalog");
     return { ok: true, asset: toFinishAssetView(row), skuLocked: true };
   } catch (error: unknown) {
@@ -5569,7 +5598,7 @@ export async function updateFinishDisplayForPortal(
       field: "ecommerce_finish_assets.display_name",
       newValue: row.display_name,
     });
-    await syncW3dSwatchesAfterFinishChange(row);
+    await syncW3dSwatchesAfterFinishChangeFor(session, row);
     return { ok: true, asset: toFinishAssetView(row) };
   } catch (error: unknown) {
     return { ok: false, error: error instanceof Error ? error.message : "Could not update finish" };
@@ -5590,7 +5619,7 @@ export async function reenableFinishRowForPortal(
       action: "ecommerce_finish_reenabled",
       field: "ecommerce_finish_assets.uploaded_by",
     });
-    await syncW3dSwatchesAfterFinishChange(row);
+    await syncW3dSwatchesAfterFinishChangeFor(session, row);
     revalidatePath("/embed/admin/master-catalog");
     return { ok: true, asset: toFinishAssetView(row) };
   } catch (error: unknown) {
@@ -5628,7 +5657,7 @@ export async function saveFinishCalibration(
       field: "ecommerce_finish_assets.calibration",
       newValue: JSON.stringify(input),
     });
-    await syncW3dSwatchesAfterFinishChange(row);
+    await syncW3dSwatchesAfterFinishChangeFor(session, row);
     return { ok: true, asset: toFinishAssetView(row) };
   } catch (error: unknown) {
     return { ok: false, error: error instanceof Error ? error.message : "Could not save calibration" };
@@ -8228,22 +8257,22 @@ export async function runPortalStagingPush(input: {
   }
   const practice = !assertCatalogWriteAllowed().allowed;
   const failures: StagingPushFamilyFailure[] = [];
-  // Phase 5.1 Stage 4 (R1): verified named catalog approvers are not Staging-only.
+  // Production writes are limited to the live-push allowlist (Rob, Mia, Yardi).
+  const liveAccess = await resolveLiveCatalogPushAccess(session);
   const partnerFlag =
     input.partnerSession === true || (session ? isPartnerSession(session) : false);
-  const isPartnerCaller =
-    partnerFlag && !(await resolveLiveCatalogPushTrust(session)).trusted;
+  const isPartnerCaller = partnerFlag && !liveAccess.allowed;
 
   const guard = stagingPushGuardrailMessage({
     confirmLiveCatalogPush: input.confirmLiveCatalogPush === true,
   });
   const mutationMode: "simulated" | "live" = guard.liveWrite ? "live" : "simulated";
 
-  // Partner sessions may only push approved catalog updates to Staging (ccpatiodev2).
-  // Trusted live-push operators (Yardi / John) are exempt only on a real Hub login;
-  // partner handoff check-ins are staging-only (isTrustedLivePushSession).
+  // Partner sessions may only push approved catalog updates to Staging (ccpatiodev2):
   // Production is blocked in live AND simulated mode; live additionally requires a
-  // verified Staging host.
+  // verified Staging host. Every other caller off the allowlist keeps simulated runs
+  // (no Woo writes) but a live run needs a verified Staging host. Practice keeps the
+  // run simulated, so the Practice answer still comes first for non-partners.
   if (isPartnerCaller) {
     try {
       const { hydrateWooConnectionFromDb } = await import(
@@ -8260,8 +8289,17 @@ export async function runPortalStagingPush(input: {
       requireVerifiedStaging: mutationMode === "live",
     });
     if (blockReason) {
-      return { ok: false, error: sanitizeSyncPortalError(blockReason) };
+      return {
+        ok: false,
+        error: sanitizeSyncPortalError(liveCatalogPushDeniedMessage(session, { partner: true })),
+      };
     }
+  } else if (!liveAccess.allowed && mutationMode === "live") {
+    const liveBlock = await liveCatalogPushBlockReason(session, {
+      selectedDestination: input.selectedDestination,
+      access: liveAccess,
+    });
+    if (liveBlock) return { ok: false, error: sanitizeSyncPortalError(liveBlock) };
   }
 
   // Embed live catalog / staging pushes: pre-flight + host target lock (never flips env).

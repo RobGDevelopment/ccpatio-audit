@@ -13,11 +13,13 @@
  *   "mode": "dry-run" | "remote-dry-run" | "execute"   default "dry-run"
  *
  * `dry-run` signs locally and makes no network call. `remote-dry-run` and
- * `execute` reach WordPress and are refused unless W3D_SWATCH_SYNC_MODE=live.
+ * `execute` reach WordPress and are refused unless W3D_SWATCH_SYNC_MODE=live; `execute`
+ * also needs the live-push allowlist unless the target is a verified Staging host.
  */
 import { NextResponse } from "next/server";
 import { getPimSession } from "@/lib/pim-audit";
 import { canAccessLaunchpadModule, resolveLaunchpadAccess } from "@/lib/launchpad-rbac";
+import { liveCatalogPushBlockReason } from "@/server/ecommerce/live-push-trust";
 import { launchpadForbiddenResponse } from "@/server/launchpad/require-module";
 import {
   buildW3dSeedSwatchPush,
@@ -113,6 +115,17 @@ export async function POST(req: Request) {
       { error: "remote W3D swatch push is disabled until cutover (W3D_SWATCH_SYNC_MODE != live)" },
       { status: 409 },
     );
+  }
+
+  // `execute` writes the swatch registry to the live WordPress store: limited to the live-push
+  // allowlist (Rob, Mia, Yardi) unless the target is a verified Staging host.
+  if (mode === "execute") {
+    const liveBlock = await liveCatalogPushBlockReason(session, {
+      targetHost: resolveW3dSwatchSyncBaseUrl(),
+    });
+    if (liveBlock) {
+      return NextResponse.json({ error: "live_push_not_allowed", message: liveBlock }, { status: 403 });
+    }
   }
 
   const swatches: W3dSwatchPushRow[] = [];

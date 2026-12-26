@@ -7,7 +7,11 @@
 import { and, eq, ne, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { inngest } from "@/inngest/client";
-import { logPimAudit, resolvePimOperator } from "@/lib/pim-audit";
+import { getPimSession, logPimAudit, resolvePimOperator } from "@/lib/pim-audit";
+import {
+  liveCatalogApprovalSyncDeniedMessage,
+  liveCatalogPushBlockReason,
+} from "@/server/ecommerce/live-push-trust";
 import {
   AdminPriceGuardError,
   hasPriceValueChanged,
@@ -32,7 +36,7 @@ import {
 
 export type ActionResult =
   | { ok: true; globalSku?: string; message?: string }
-  | { ok: false; error: string; code?: "conflict" | "validation" | "not_found" };
+  | { ok: false; error: string; code?: "conflict" | "validation" | "not_found" | "forbidden" };
 
 export type EnrichmentInput = {
   expectedVersion: number;
@@ -111,6 +115,13 @@ export async function approveIntake(
       error: "Canonical SKU is required.",
       code: "validation",
     };
+  }
+
+  // Approving with "Sync to WooCommerce" queues a live product write (the product.approved
+  // publish lane). Limited to the live-push allowlist (Rob, Mia, Yardi) unless the active store
+  // is a verified Staging host; approving without the website sync is unchanged for everyone.
+  if (enriched.syncToWoo && (await liveCatalogPushBlockReason(await getPimSession()))) {
+    return { ok: false, error: liveCatalogApprovalSyncDeniedMessage(), code: "forbidden" };
   }
 
   const db = getDb();

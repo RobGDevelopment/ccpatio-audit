@@ -7,6 +7,7 @@ import {
   isPartnerSession,
   isTrustedLivePushSession,
 } from "@/server/ecommerce/partner-portal-access";
+import { isLiveCatalogPushAllowed } from "@/server/ecommerce/live-push-trust";
 import { buildStripeSaleEntry } from "@/server/ledger/customer-deposit";
 
 const ACCOUNTS = {
@@ -33,8 +34,9 @@ describe("PR #17A — Optimizex RBAC unlock (superseded by PR #18 — @optimizex
     expect(isPartnerSession({ email: "yardi@primeview.com", ghl_role: null })).toBe(
       false,
     );
-    // Live push: the email roster alone is not enough — Yardi / John aliases
-    // arriving via a partner handoff check-in are staging-only; Hub logins keep it.
+    // Trusted roster: Yardi / John aliases arriving via a partner handoff check-in
+    // are staging-only; Hub logins keep the roster classification. Live (Production)
+    // pushes are narrower still: of these three only Yardi is on the live-push list.
     for (const email of [
       "yardi@primeview.com",
       "johns@primeview.com",
@@ -46,6 +48,10 @@ describe("PR #17A — Optimizex RBAC unlock (superseded by PR #18 — @optimizex
       ).toBe(false);
       expect(isTrustedLivePushSession({ email, ghl_role: "Designer" }), email).toBe(
         true,
+      );
+      expect(isLiveCatalogPushAllowed({ email, ghl_role: "partner_ecommerce" }), email).toBe(false);
+      expect(isLiveCatalogPushAllowed({ email, ghl_role: "Designer" }), email).toBe(
+        email.startsWith("yardi"),
       );
     }
     expect(

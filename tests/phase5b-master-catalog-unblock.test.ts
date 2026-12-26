@@ -220,8 +220,11 @@ import {
 } from "@/server/ecommerce/ecommerce-32-finish-roster";
 import { GHL_EMBED_PRINCIPAL_EMAIL } from "@/lib/pim-audit";
 import {
-  isLiveCatalogPushTrustedSession,
-  resolveLiveCatalogPushTrust,
+  defaultLiveCatalogPushAllowlist,
+  isLiveCatalogPushAllowed,
+  LIVE_PUSH_ALLOWLIST_DENIED_MESSAGE,
+  LIVE_PUSH_STAFF_SIGN_IN_MESSAGE,
+  resolveLiveCatalogPushAccess,
 } from "@/server/ecommerce/live-push-trust";
 import { POST as stagingPushPost } from "@/app/api/ecommerce/portal-staging-push/route";
 
@@ -230,7 +233,10 @@ const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), "utf8");
 
 /** Tracked roster constants only — never hard-coded staff / partner emails. */
 const INTERNAL_APPROVER = ECOMMERCE_CATALOG_APPROVER_EMAILS.find((e) => !e.endsWith("@primeview.com"))!;
-const PARTNER_APPROVER = ECOMMERCE_CATALOG_APPROVER_EMAILS.find((e) => e.endsWith("@primeview.com"))!;
+/** The PrimeView approver who is also on the live-push allowlist (Yardi). */
+const PARTNER_APPROVER = ECOMMERCE_CATALOG_APPROVER_EMAILS.find(
+  (e) => e.endsWith("@primeview.com") && isLiveCatalogPushAllowed({ email: e }),
+)!;
 const PARTNER_SESSION = {
   email: "qa-partner@primeview.invalid",
   name: "QA Partner",
@@ -730,18 +736,26 @@ function goLive() {
 const PRIMEVIEW_APPROVERS = ECOMMERCE_CATALOG_APPROVER_EMAILS.filter((e) => e.endsWith("@primeview.com"));
 const INTERNAL_APPROVERS = ECOMMERCE_CATALOG_APPROVER_EMAILS.filter((e) => !e.endsWith("@primeview.com"));
 
-describe("Stage 4 R1 · all 5 named catalog approvers may push approved updates to the LIVE store", () => {
+describe("Live-push allowlist · only Rob, Mia and Yardi push approved updates to the LIVE store", () => {
   const SYNC_URL = "https://hub.ccpatio.invalid/api/ecommerce/woo-sync";
   const body = { confirmLiveCatalogPush: true, sku: "FIN-QA-SKU" };
+  const onLiveList = (email: string) => defaultLiveCatalogPushAllowlist().includes(email);
 
-  it("roster sanity: 5 approvers = 3 internal + 2 PrimeView", () => {
+  it("roster sanity: 5 approvers = 3 internal + 2 PrimeView; 3 of them (Rob, Mia, Yardi) are on the live-push list", () => {
     expect(ECOMMERCE_CATALOG_APPROVER_EMAILS).toHaveLength(5);
     expect(INTERNAL_APPROVERS).toHaveLength(3);
     expect(PRIMEVIEW_APPROVERS).toHaveLength(2);
+    expect(INTERNAL_APPROVERS.filter(onLiveList)).toHaveLength(2);
+    expect(PRIMEVIEW_APPROVERS.filter(onLiveList)).toHaveLength(1);
   });
 
   // Labels only — never print roster emails into test logs.
-  it.each(ECOMMERCE_CATALOG_APPROVER_EMAILS.map((e, i) => [`${e.endsWith("@primeview.com") ? "PrimeView" : "internal"} approver #${i + 1}`, e]))(
+  it.each(
+    ECOMMERCE_CATALOG_APPROVER_EMAILS.filter(onLiveList).map((e, i) => [
+      `${e.endsWith("@primeview.com") ? "PrimeView" : "internal"} live-push approver #${i + 1}`,
+      e,
+    ]),
+  )(
     "%s with a verified session: 423 in Practice Mode, live push to the PRODUCTION store when both flags are live",
     async (_kind, email) => {
       useWooHost(PROD_WOO);
@@ -759,8 +773,39 @@ describe("Stage 4 R1 · all 5 named catalog approvers may push approved updates 
     },
   );
 
+  it.each(
+    ECOMMERCE_CATALOG_APPROVER_EMAILS.filter((e) => !onLiveList(e)).map((e, i) => [
+      `${e.endsWith("@primeview.com") ? "PrimeView" : "internal"} approver off the live-push list #${i + 1}`,
+      e,
+    ]),
+  )(
+    "%s with a verified session: 423 in Practice Mode, 403 on the PRODUCTION store, Staging still pushes",
+    async (_kind, email) => {
+      useWooHost(PROD_WOO);
+      const partner = email.endsWith("@primeview.com");
+      h.actor = { ok: true, email, name: "QA Approver", isPartner: partner, role: null, embedToken: "qa-embed-token" };
+      h.session = { email, name: "QA Approver", ghl_role: null };
+      expect((await wooSyncPost(jsonPost(SYNC_URL, body))).status).toBe(423);
+      goLive();
+      const denied = await wooSyncPost(jsonPost(SYNC_URL, body));
+      expect(denied.status).toBe(403);
+      expect(await denied.json()).toMatchObject({
+        ok: false,
+        error: partner ? "partner_live_push_denied" : "live_push_not_allowed",
+        message: LIVE_PUSH_ALLOWLIST_DENIED_MESSAGE,
+      });
+      const legacy = await wooSyncPost(jsonPost(SYNC_URL, { skus: ["FIN-QA-SKU"] }));
+      expect(legacy.status).toBe(403);
+      expect(h.stagingPushCalls).toHaveLength(0);
+      expect(h.syncApprovedCalls).toHaveLength(0);
+      useWooHost(STAGING_WOO);
+      expect((await wooSyncPost(jsonPost(SYNC_URL, body))).status).toBe(200);
+      expect(h.stagingPushCalls).toHaveLength(1);
+    },
+  );
+
   it.each(PRIMEVIEW_APPROVERS.map((e, i) => [`PrimeView approver #${i + 1}`, e]))(
-    "a self-asserted partner_ecommerce handoff claim for %s stays Staging-only (403 on the live store) until a verified Staff Sign-In approver token is present",
+    "a self-asserted partner_ecommerce handoff claim for %s stays Staging-only (403 on the live store); a verified Staff Sign-In lifts it only for the live-push list",
     async (_label, email) => {
       useWooHost(PROD_WOO);
       goLive();
@@ -772,11 +817,31 @@ describe("Stage 4 R1 · all 5 named catalog approvers may push approved updates 
       expect(h.stagingPushCalls).toHaveLength(0);
 
       h.staff = { email, name: "QA Staff Sign-In", ghl_role: null };
-      const allowed = await wooSyncPost(jsonPost(SYNC_URL, body));
-      expect(allowed.status).toBe(200);
-      expect(h.stagingPushCalls).toHaveLength(1);
+      const signedIn = await wooSyncPost(jsonPost(SYNC_URL, body));
+      if (onLiveList(email)) {
+        expect(signedIn.status).toBe(200);
+        expect(h.stagingPushCalls).toHaveLength(1);
+      } else {
+        expect(signedIn.status).toBe(403);
+        expect(h.stagingPushCalls).toHaveLength(0);
+      }
     },
   );
+
+  it("the anonymous GHL iframe principal: 403 on the live store with the Staff Sign-In message; a verified Staff Sign-In for the live-push list pushes", async () => {
+    useWooHost(PROD_WOO);
+    goLive();
+    // The actor email is an unsigned `?email=` style hint; only the signed session counts.
+    h.actor = { ok: true, email: INTERNAL_APPROVER, name: "QA", isPartner: false, embedSession: true, embedToken: "qa-embed-token" };
+    h.session = { email: GHL_EMBED_PRINCIPAL_EMAIL, name: "GHL Embed", ghl_role: null };
+    const denied = await wooSyncPost(jsonPost(SYNC_URL, body));
+    expect(denied.status).toBe(403);
+    expect(await denied.json()).toMatchObject({ error: "live_push_not_allowed", message: LIVE_PUSH_STAFF_SIGN_IN_MESSAGE });
+    expect(h.stagingPushCalls).toHaveLength(0);
+    h.staff = { email: INTERNAL_APPROVER, name: "QA Staff Sign-In", ghl_role: null };
+    expect((await wooSyncPost(jsonPost(SYNC_URL, body))).status).toBe(200);
+    expect(h.stagingPushCalls).toHaveLength(1);
+  });
 
   it("a non-approver partner: 423 in Practice, 403 on the live store, Staging host still allowed", async () => {
     useWooHost(PROD_WOO);
@@ -831,28 +896,32 @@ describe("Stage 4 R1 · all 5 named catalog approvers may push approved updates 
     expect(h.syncApprovedCalls.at(-1)).toEqual([["FIN-QA-SKU"], "qa-embed-token"]);
   });
 
-  it("pure + async trust rule: verified approvers yes, handoff claims / non-approvers no, fail-closed upgrade", async () => {
+  it("pure + async live-push rule: Rob, Mia and Yardi yes; Kian, John, handoff claims, the embed principal and non-approvers no; fail-closed upgrade", async () => {
     for (const email of ECOMMERCE_CATALOG_APPROVER_EMAILS) {
-      expect(isLiveCatalogPushTrustedSession({ email, ghl_role: null }), email).toBe(true);
+      expect(isLiveCatalogPushAllowed({ email, ghl_role: null }), email).toBe(onLiveList(email));
     }
+    expect(ECOMMERCE_CATALOG_APPROVER_EMAILS.filter((email) => isLiveCatalogPushAllowed({ email }))).toHaveLength(3);
     for (const email of PRIMEVIEW_APPROVERS) {
-      expect(isLiveCatalogPushTrustedSession({ email, ghl_role: "partner_ecommerce" }), email).toBe(false);
-      expect((await resolveLiveCatalogPushTrust({ email, ghl_role: "partner_ecommerce" })).trusted).toBe(false);
+      expect(isLiveCatalogPushAllowed({ email, ghl_role: "partner_ecommerce" }), email).toBe(false);
+      expect((await resolveLiveCatalogPushAccess({ email, ghl_role: "partner_ecommerce" })).allowed).toBe(false);
     }
-    expect(isLiveCatalogPushTrustedSession({ email: GHL_EMBED_PRINCIPAL_EMAIL, ghl_role: "ghl_embed" })).toBe(false);
-    expect(isLiveCatalogPushTrustedSession(PARTNER_SESSION)).toBe(false);
-    expect(isLiveCatalogPushTrustedSession(null)).toBe(false);
-    h.staff = { email: PRIMEVIEW_APPROVERS[0]!, name: "QA", ghl_role: null };
-    expect(await resolveLiveCatalogPushTrust({ ...PARTNER_SESSION })).toEqual({ trusted: true, via: "staff_sign_in" });
+    expect(isLiveCatalogPushAllowed({ email: GHL_EMBED_PRINCIPAL_EMAIL, ghl_role: "ghl_embed" })).toBe(false);
+    expect(isLiveCatalogPushAllowed(PARTNER_SESSION)).toBe(false);
+    expect(isLiveCatalogPushAllowed(null)).toBe(false);
+    const offListPartnerApprover = PRIMEVIEW_APPROVERS.find((e) => !onLiveList(e))!;
+    h.staff = { email: offListPartnerApprover, name: "QA", ghl_role: null };
+    expect(await resolveLiveCatalogPushAccess({ ...PARTNER_SESSION })).toEqual({ allowed: false, via: null });
+    h.staff = { email: PARTNER_APPROVER, name: "QA", ghl_role: null };
+    expect(await resolveLiveCatalogPushAccess({ ...PARTNER_SESSION })).toEqual({ allowed: true, via: "staff_sign_in" });
     h.staff = { email: "qa-floor@ccpatio.invalid", name: "QA", ghl_role: null };
-    expect((await resolveLiveCatalogPushTrust({ ...PARTNER_SESSION })).trusted).toBe(false);
+    expect((await resolveLiveCatalogPushAccess({ ...PARTNER_SESSION })).allowed).toBe(false);
   });
 
-  it("pushSkuToWoo and runPortalStagingPush use the shared live-push trust rule (no bare isTrustedLivePushSession gate)", () => {
+  it("pushSkuToWoo and runPortalStagingPush use the shared live-push allowlist (no bare isTrustedLivePushSession gate)", () => {
     const actions = read("src/app/embed/admin/master-catalog/actions.ts");
-    expect(actions).toContain('import { resolveLiveCatalogPushTrust } from "@/server/ecommerce/live-push-trust";');
-    expect(actions).toContain("if (isPartnerSession(session) && !(await resolveLiveCatalogPushTrust(session)).trusted) {");
-    expect(actions).toContain("partnerFlag && !(await resolveLiveCatalogPushTrust(session)).trusted;");
+    expect(actions).toContain('} from "@/server/ecommerce/live-push-trust";');
+    expect(actions).toContain("if (!(await resolveLiveCatalogPushAccess(session)).allowed) {");
+    expect(actions).toContain("const isPartnerCaller = partnerFlag && !liveAccess.allowed;");
     expect(actions).not.toMatch(/!isTrustedLivePushSession\(session\)/);
     const route = read("src/app/api/ecommerce/woo-sync/route.ts");
     const lock = route.indexOf("assertCatalogWriteAllowed()");

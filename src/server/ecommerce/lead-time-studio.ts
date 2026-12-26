@@ -111,6 +111,11 @@ export type LeadTimeStudioDeps = {
   bustCache?: () => Promise<void>;
   env?: Record<string, string | undefined>;
   pushSku?: (sku: string) => Promise<{ ok: boolean; practice?: boolean; error?: string }>;
+  /**
+   * Live-push allowlist check for the website sync: null when the push may proceed (caller on the
+   * allowlist, or the target is a verified Staging host), otherwise the plain-English refusal.
+   */
+  livePushBlockReason?: () => Promise<string | null>;
   loadVendorRows?: () => Promise<VendorRow[]>;
 };
 
@@ -282,6 +287,8 @@ export async function syncLeadTimesToWoo(
   }
   const access = leadTimeEditAccess(actor);
   if (!access.canEdit) return { status: 403, body: { ok: false, error: access.reason ?? LEAD_TIME_COPY.readOnlyStaff } };
+  const liveBlock = deps.livePushBlockReason ? await deps.livePushBlockReason() : null;
+  if (liveBlock) return { status: 403, body: { ok: false, error: liveBlock } };
   const skus = Array.isArray(input.skus)
     ? [...new Set(input.skus.filter((s): s is string => typeof s === "string").map((s) => s.trim().toUpperCase()).filter((s) => /^[A-Z0-9][A-Z0-9-]{1,79}$/.test(s)))]
     : [];

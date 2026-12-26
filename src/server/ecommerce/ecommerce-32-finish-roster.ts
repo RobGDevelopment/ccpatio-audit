@@ -79,9 +79,10 @@ export const ECOMMERCE_MIA_APPROVER_EMAILS = [
 ] as const;
 
 /**
- * Trusted operators allowed to push approved catalog updates to live www
- * even when their session is still classified as a Partner for route guards
- * (John's PrimeView aliases). SuperAdmin emails are included for completeness.
+ * Trusted catalog operators (SuperAdmin emails plus John's PrimeView aliases) who may
+ * edit merchandising even when their session is still classified as a Partner for
+ * route guards. This roster does not grant live (Production) pushes: those follow the
+ * stricter live-push allowlist in `live-push-trust.ts` (Rob, Mia and Yardi).
  */
 export const ECOMMERCE_TRUSTED_LIVE_PUSH_EMAILS = [
   ...ECOMMERCE_PORTAL_SUPERADMIN_EMAILS,
