@@ -45,6 +45,7 @@ import {
   third_party_sources,
 } from "@/server/db/schema";
 import {
+  familyRuleSkuAmong,
   resolveLeadTime,
   resolveLeadTimeOriginKind,
   wooLeadTimeMeta,
@@ -765,7 +766,13 @@ export async function loadPullFeedLeadTimeContext(): Promise<PullFeedLeadTimeCon
 /** Pure: lead-time meta for one SKU (global_sku → family_sku → vendor → origin default). */
 export function pullFeedLeadTimeMeta(
   ctx: PullFeedLeadTimeContext,
-  input: { globalSku: string; familySku?: string | null; productName?: string | null; collectionLabel?: string | null },
+  input: {
+    globalSku: string;
+    familySku?: string | null;
+    familyMemberSkus?: readonly string[];
+    productName?: string | null;
+    collectionLabel?: string | null;
+  },
 ): WooLeadTimeMeta {
   const vendorName = ctx.vendorBySku.get(input.globalSku.trim().toUpperCase()) ?? null;
   const originKind = resolveLeadTimeOriginKind({
@@ -774,9 +781,16 @@ export function pullFeedLeadTimeMeta(
     productName: input.productName,
     collectionLabel: input.collectionLabel,
   });
+  const members =
+    input.familyMemberSkus && input.familyMemberSkus.length > 0
+      ? input.familyMemberSkus
+      : input.familySku
+        ? [input.familySku]
+        : [input.globalSku];
+  const familySku = familyRuleSkuAmong(members, ctx.index) ?? input.familySku ?? null;
   return wooLeadTimeMeta(
     resolveLeadTime(
-      { globalSku: input.globalSku, familySku: input.familySku ?? null, vendorName, originKind },
+      { globalSku: input.globalSku, familySku, vendorName, originKind },
       ctx.index,
     ),
   );
@@ -1338,6 +1352,7 @@ export async function buildWooPullFeedBundle(
   // Phase 7: Build & Ship lead times (Lead-Time Studio rules, else defaults) on every family / SKU.
   const leadCtx = await loadPullFeedLeadTimeContext();
   const familyAnchorBySku = new Map<string, string>();
+  const familyMembersByAnchor = new Map<string, string[]>();
   const familiesMapped = productFamilies.map((card): WooPullFeedFamily | null => {
     // Exclude -PARENT / synthetic grouping shells from variations[] — parentSku stays on family.
     const purchasableChildren = card.children.filter(
@@ -1632,9 +1647,11 @@ export async function buildWooPullFeedBundle(
         ? "Brooklyn Corner Sofa"
         : card.familyTitle;
     for (const ch of card.children) familyAnchorBySku.set(ch.globalSku.trim().toUpperCase(), anchorSku);
+    familyMembersByAnchor.set(anchorSku.trim().toUpperCase(), childSkuList);
     const familyLeadMeta = pullFeedLeadTimeMeta(leadCtx, {
       globalSku: anchorSku,
       familySku: anchorSku,
+      familyMemberSkus: childSkuList,
       productName: seed?.productNameRaw ?? seedListing?.product_name ?? card.familyTitle,
       collectionLabel: seedListing?.collection_label ?? null,
     });
@@ -1839,6 +1856,10 @@ export async function buildWooPullFeedBundle(
       ...pullFeedLeadTimeMeta(leadCtx, {
         globalSku: p.globalSku,
         familySku: familyAnchorBySku.get(p.globalSku.trim().toUpperCase()) ?? null,
+        familyMemberSkus: (() => {
+          const anchor = familyAnchorBySku.get(p.globalSku.trim().toUpperCase());
+          return anchor ? familyMembersByAnchor.get(anchor.trim().toUpperCase()) : undefined;
+        })(),
         productName: p.productNameRaw,
         collectionLabel: p.collectionLabel,
       }),

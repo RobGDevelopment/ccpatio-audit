@@ -491,7 +491,7 @@ describe("Phase 5.1 · PortalProductDrawer Save Details + add-on controls (sourc
     expect(drawer).toContain("? [...filtered, { ...entry, enabled: false }]");
     expect(drawer).toContain("useState(() => !partnerSession)");
     expect(read("src/app/embed/admin/master-catalog/MasterCatalogClient.tsx")).toContain(
-      "partnerSession={isPartnerLinkSession}",
+      "partnerSession={partnerUi}",
     );
   });
 

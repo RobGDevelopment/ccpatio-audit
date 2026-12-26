@@ -325,9 +325,11 @@ function MasterCatalogAdminInner({
   const [portalAccess, setPortalAccess] = useState<{
     canAccess: boolean;
     canFullCatalog: boolean;
+    isPartnerPrincipal: boolean;
   }>({
     canAccess: initialCanAccess,
     canFullCatalog: initialCanFullCatalog,
+    isPartnerPrincipal: isPartnerLinkSession,
   });
 
   const [catalog, setCatalog] = useState<CatalogItem[]>([]);
@@ -397,22 +399,24 @@ function MasterCatalogAdminInner({
         setQuarantine(q);
         if (health.ok) setSystemHealth(health.snapshot.overall);
         if (access.ok) {
+          const isPartner = isPartnerLinkSession || access.isPartnerPrincipal;
           setPortalAccess({
             canAccess: access.canAccess,
-            canFullCatalog: isPartnerLinkSession ? false : access.canFullCatalog,
+            canFullCatalog: isPartner ? false : access.canFullCatalog,
+            isPartnerPrincipal: access.isPartnerPrincipal,
           });
           // Mia / Kian / Rob / embed: lock to E-Commerce tab; Superadmin keeps full catalog toggle.
-          if (access.canAccess && (!access.canFullCatalog || isPartnerLinkSession)) {
+          if (access.canAccess && (!access.canFullCatalog || isPartner)) {
             setView("ecommerce");
           }
         } else if (!initialCanAccess) {
           // Never leave unauthenticated shells open; preserve SSR-verified session on transient RPC errors.
-          setPortalAccess({ canAccess: false, canFullCatalog: false });
+          setPortalAccess({ canAccess: false, canFullCatalog: false, isPartnerPrincipal: false });
         }
       } catch (err) {
         console.error("Failed to load catalog data:", err);
         if (!initialCanAccess) {
-          setPortalAccess({ canAccess: false, canFullCatalog: false });
+          setPortalAccess({ canAccess: false, canFullCatalog: false, isPartnerPrincipal: false });
         }
       } finally {
         if (timer) clearTimeout(timer);
@@ -889,22 +893,23 @@ function MasterCatalogAdminInner({
 
   // legacy-admin spreadsheet retired — always unify into the dark Executive Control Center
   void searchParams.get("view");
+  const partnerUi = isPartnerLinkSession || portalAccess.isPartnerPrincipal;
   const portalPhase1Listings = useMemo(
     () =>
-      isPartnerLinkSession
+      partnerUi
         ? phase1Listings.filter((listing) => isPhase1StorefrontRow(listing))
         : phase1Listings,
-    [isPartnerLinkSession, phase1Listings],
+    [partnerUi, phase1Listings],
   );
   // N / 102 SOW pill stays scoped to Woo-linked rows; Phase 2 showroom rows are editable but not counted.
   const miaCounts = useMemo(
     () =>
       reconcileMiaApprovedCounts(
-        isPartnerLinkSession
+        partnerUi
           ? portalPhase1Listings
           : portalPhase1Listings.filter((l) => l.syncToWoo),
       ),
-    [isPartnerLinkSession, portalPhase1Listings],
+    [partnerUi, portalPhase1Listings],
   );
 
   if (loading) {
@@ -918,7 +923,7 @@ function MasterCatalogAdminInner({
     return (
       <div data-testid="ecommerce-access-denied">
         <ExecutiveAuthGate
-          message="Limited to Mia, Kian, Alejandra, Paula, Rob (rjg.cal@gmail.com), SuperAdmin, and authorized executive GHL embed sessions. Showroom / floor roles cannot open this surface."
+          message="Limited to Mia, Kian, Alejandra, Paula, Rob, SuperAdmin, and authorized executive GHL embed sessions — contact your CC Patio Hub administrator. Showroom / floor roles cannot open this surface."
           setupUrl="/embed/admin/master-catalog?key=<GHL_EMBED_SECRET>&email={{user.email}}"
         />
       </div>
@@ -939,7 +944,7 @@ function MasterCatalogAdminInner({
         wooBadgeLabel={wooBadge?.label ?? null}
         wooConfigured={Boolean(wooBadge?.configured)}
         initialTab={initialPortalTab}
-        isPartnerLinkSession={isPartnerLinkSession}
+        isPartnerLinkSession={partnerUi}
         partnerToken={partnerToken}
         partnerIdentity={partnerIdentity}
         stagingGuardrail={stagingGuardrail}
@@ -966,8 +971,8 @@ function MasterCatalogAdminInner({
           initialListing={portalEditListing}
           allListings={phase1Listings}
           focusSection={portalDrawerFocus}
-          canEditPrices={isPartnerLinkSession ? false : initialCanEditPrices}
-          partnerSession={isPartnerLinkSession}
+          canEditPrices={partnerUi ? false : initialCanEditPrices}
+          partnerSession={partnerUi}
           onClose={() => {
             setPortalEditListing(null);
             setPortalDrawerFocus(undefined);

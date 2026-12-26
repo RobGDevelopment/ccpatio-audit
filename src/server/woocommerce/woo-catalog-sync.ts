@@ -3,6 +3,8 @@
  * Updates only commerce-owned fields — never Brizy / Astra / RankMath / gallery
  * images unless the Hub hero URL explicitly changed.
  */
+import { PARTNER_LIVE_PUSH_DENIED_MESSAGE } from "@/lib/partner-live-push-message";
+import { classifyWooTargetEnvironment } from "@/server/pipeline/ledger-mode";
 import { WooCommerceApiError, wooFetchTimeoutMs } from "@/lib/woocommerce-catalog";
 import {
   assertCatalogWriteAllowed,
@@ -749,6 +751,17 @@ function moneyString(value: string | number | null | undefined): string {
   return n.toFixed(2);
 }
 
+export class PartnerProductionWriteError extends Error {
+  readonly code = "PARTNER_PRODUCTION_WRITE_DENIED";
+  readonly targetHost: string | null;
+
+  constructor(targetHost: string | null = null) {
+    super(PARTNER_LIVE_PUSH_DENIED_MESSAGE);
+    this.name = "PartnerProductionWriteError";
+    this.targetHost = targetHost;
+  }
+}
+
 export type BuildSurgicalWooPayloadOptions = {
   /**
    * When false (default), omit description/short_description so Hub price/variation
@@ -763,6 +776,10 @@ export type BuildSurgicalWooPayloadOptions = {
    * non-empty valid category entries are supplied.
    */
   overrideCategories?: boolean;
+  /** Fail-closed guard: partner principals cannot build a Production write payload. */
+  actor?: { partner: boolean };
+  /** Optional explicit host override for payload-builder target checks. */
+  targetHost?: string | null;
 };
 
 /**
@@ -858,6 +875,18 @@ export function buildSurgicalWooPayload(
   variationBatch: { create: Record<string, unknown>[]; update: Record<string, unknown>[]; delete: number[] };
   dryRunPreview: Record<string, unknown>;
 } {
+  if (options.actor?.partner === true) {
+    const conn = resolveWooConnection();
+    const configuredUrl =
+      getCachedWooCredentialsOverride()?.baseUrl ??
+      normalizeWooBaseUrl(process.env.WOOCOMMERCE_URL ?? "");
+    const targetHost =
+      options.targetHost ?? (conn.configured ? conn.host : configuredUrl || null);
+    if (classifyWooTargetEnvironment(targetHost) === "Production") {
+      throw new PartnerProductionWriteError(targetHost);
+    }
+  }
+
   assertMakeFurniturePriceFloor({
     parentSku: parent.sku,
     parentName: parent.name,
@@ -2216,6 +2245,8 @@ export async function pushParentToWoo(
      * overwrite_legacy_media request. Omitted → the parent's own preserveExistingImages.
      */
     preserveWpImages?: boolean;
+    /** Actor classification forwarded to buildSurgicalWooPayload (fail-closed D-6). */
+    actor?: { partner: boolean };
   },
 ): Promise<{
   dryRun: boolean;
@@ -2576,6 +2607,7 @@ export async function pushParentToWoo(
   const built = buildSurgicalWooPayload(parent, units, {
     includeCopy,
     overrideCategories: options?.overrideCategories === true,
+    actor: options?.actor,
   });
   // PR #19: draft pre-existing later/orphan variations already sitting on the Woo parent
   // (e.g. #30852 FIN-BRV-COF-TAB-42X72 / 56X72) — omit-from-payload alone leaves them live.

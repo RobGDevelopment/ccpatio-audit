@@ -303,6 +303,12 @@ export function familyReadinessDots(children: readonly ReadinessDots[]): Readine
   };
 }
 
+/** Studio View readiness label: "Certified & Complete" only at 4/4, else "N of 4 checks complete". */
+export function studioReadinessLabel(dots: ReadinessDots): string {
+  const done = [dots.photo, dots.netSizes, dots.copyAndPrice, dots.miaCertified].filter(Boolean).length;
+  return done === 4 ? "Certified & Complete" : `${done} of 4 checks complete`;
+}
+
 /** Lowest numeric price among the sizes, formatted "$1,200"; null when none is set. */
 export function startingMsrpLabel(prices: readonly (number | null | undefined)[]): string | null {
   const nums = prices.filter((p): p is number => typeof p === "number" && Number.isFinite(p) && p > 0);
