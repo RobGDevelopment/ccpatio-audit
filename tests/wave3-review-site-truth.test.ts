@@ -396,7 +396,14 @@ describe("1. WooCommerce site truth snapshot cron", () => {
     expect(written.undoable).toBe(false);
     const after = written.afterState as { generatedAt: string; items: Array<Record<string, unknown>> };
     expect(after.generatedAt).toBe("2026-12-27T12:30:00.000Z");
-    expect(Object.keys(after.items[0]!).sort()).toEqual(["rank_math_description", "regular_price", "sku"]);
+    expect(Object.keys(after.items[0]!).sort()).toEqual([
+      "is_variation",
+      "parent_id",
+      "rank_math_description",
+      "regular_price",
+      "sku",
+      "woo_id",
+    ]);
   });
 
   it("caps parent fetch at 200 parents even when more pages exist and skips DB write in log mode", async () => {
@@ -1091,5 +1098,471 @@ describe("7. Wave 3 PR #1 §4.3 hygiene checks", () => {
       expect(txt, rel).not.toMatch(/import\s+["']server-only["']/);
       expect(txt, rel).not.toMatch(/\bconsole\.(log|debug)\b|\bdebugger\b/);
     }
+  });
+});
+
+type SnapshotRow = {
+  sku: string;
+  regular_price?: string | number | null;
+  rank_math_description?: string | null;
+  woo_id?: number | null;
+  parent_id?: number | null;
+  is_variation?: boolean;
+};
+
+const parentRow = (sku: string, wooId: number, description: string | null, price = "1000"): SnapshotRow => ({
+  sku,
+  regular_price: price,
+  rank_math_description: description,
+  woo_id: wooId,
+  parent_id: null,
+  is_variation: false,
+});
+
+const variationRow = (
+  sku: string,
+  wooId: number,
+  parentId: number,
+  description: string | null,
+  price = "1000",
+): SnapshotRow => ({
+  sku,
+  regular_price: price,
+  rank_math_description: description,
+  woo_id: wooId,
+  parent_id: parentId,
+  is_variation: true,
+});
+
+/** `described` of `total` parents carry a description; `variationsPerParent` blank variations each. */
+function taggedPayload(described: number, total: number, variationsPerParent = 0) {
+  const items: SnapshotRow[] = [];
+  for (let i = 0; i < total; i += 1) {
+    const id = 1000 + i;
+    items.push(parentRow(`PAR-${i}`, id, i < described ? `Parent ${i} description.` : null));
+    for (let v = 0; v < variationsPerParent; v += 1) {
+      items.push(variationRow(`PAR-${i}-V${v}`, 50_000 + i * 10 + v, id, null));
+    }
+  }
+  return { generatedAt: "2026-12-27T12:30:00.000Z", items };
+}
+
+const SEO_BUCKETS = ["seo_woo_blank", "seo_woo_ellipsis"] as const;
+const NON_SEO_BUCKETS = [
+  "seo_hub_truncated",
+  "body_copy_duplicate",
+  "msrp_blank_aluminum",
+  "price_rounding",
+  "price_major",
+  "dims_site_crate",
+  "dims_crate_plus4",
+  "dims_height_plus4",
+  "dims_typo",
+] as const;
+
+describe("8. Parent-only SEO coverage gate, variation inheritance, and one SEO card per Woo parent", () => {
+  it("opens at 54 of 81 parents, ignores variations in the ratio, and stays closed for 0 of 81, no parents, or an empty snapshot", () => {
+    const real = siteTruthFromSnapshot(taggedPayload(54, 81, 2));
+    expect(real.items.size).toBe(81 * 3);
+    expect(real.seoMetaAvailable).toBe(true);
+
+    expect(siteTruthFromSnapshot(taggedPayload(0, 81, 2)).seoMetaAvailable).toBe(false);
+    expect(siteTruthFromSnapshot({ generatedAt: "2026-12-27T12:30:00.000Z", items: [] }).seoMetaAvailable).toBe(false);
+    expect(siteTruthFromSnapshot(null).seoMetaAvailable).toBe(false);
+
+    // Variations only (no parent rows): no parents to measure, so the gate stays closed even though
+    // every variation carries a description.
+    const variationsOnly = siteTruthFromSnapshot({
+      generatedAt: "2026-12-27T12:30:00.000Z",
+      items: [
+        variationRow("ORPHAN-A", 9001, 900, "Variation description A."),
+        variationRow("ORPHAN-B", 9002, 900, "Variation description B."),
+      ],
+    });
+    expect(variationsOnly.seoMetaAvailable).toBe(false);
+
+    // Described variations do not lift a parent ratio below 50%.
+    const below = taggedPayload(40, 81, 0);
+    for (let i = 0; i < 81; i += 1) {
+      below.items.push(variationRow(`PAR-${i}-DESC`, 70_000 + i, 1000 + i, "Variation's own description."));
+    }
+    expect(siteTruthFromSnapshot(below).seoMetaAvailable).toBe(false);
+  });
+
+  it("uses a 0.50 boundary: 49 of 100 parents stays closed and 50 of 100 opens", () => {
+    expect(siteTruthFromSnapshot(taggedPayload(49, 100, 1)).seoMetaAvailable).toBe(false);
+    expect(siteTruthFromSnapshot(taggedPayload(50, 100, 1)).seoMetaAvailable).toBe(true);
+    expect(siteTruthFromSnapshot(taggedPayload(1, 2)).seoMetaAvailable).toBe(true);
+    expect(siteTruthFromSnapshot(taggedPayload(0, 1)).seoMetaAvailable).toBe(false);
+  });
+
+  it("tags every snapshot item and passes the parent description down to variations without their own, with no extra requests", async () => {
+    const calls: Array<{ url: string; method?: string }> = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      calls.push({ url, method: init?.method });
+      if (url.includes("/products?")) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 301,
+              sku: "SOFA",
+              type: "variable",
+              regular_price: "",
+              price: "2400",
+              meta_data: [{ key: "rank_math_description", value: "Sofa parent description." }],
+            },
+            { id: 302, sku: "TABLE", type: "simple", regular_price: "900", meta_data: [] },
+          ]),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/products/301/variations?")) {
+        return new Response(
+          JSON.stringify([
+            { id: 3011, sku: "SOFA-72", regular_price: "2400", meta_data: [] },
+            {
+              id: 3012,
+              sku: "SOFA-84",
+              regular_price: "2600",
+              meta_data: [{ key: "rank_math_description", value: "Sofa 84 own description." }],
+            },
+            { id: 3013, sku: "SOFA-96", regular_price: "2800", meta_data: [{ key: "rank_math_description", value: "  " }] },
+          ]),
+          { status: 200 },
+        );
+      }
+      return new Response("[]", { status: 200 });
+    });
+    const auditCalls: Array<Record<string, unknown>> = [];
+    const res = await runWooSiteTruthSnapshot({
+      env: { WOO_SITE_TRUTH_SNAPSHOT_MODE: "live" },
+      config: { baseUrl: "https://woo.invalid", consumerKey: "ck", consumerSecret: "cs" },
+      fetch: fetchMock as unknown as typeof fetch,
+      sleep: async () => undefined,
+      now: () => new Date("2026-12-27T12:30:00.000Z"),
+      writeAudit: async (entry) => {
+        auditCalls.push(entry as unknown as Record<string, unknown>);
+        return { id: "snap-audit-2" };
+      },
+    });
+    expect(res.requestCount).toBe(2);
+    expect(calls.every((c) => c.method === "GET")).toBe(true);
+    const items = (auditCalls[0]!.afterState as { items: SnapshotRow[] }).items;
+    const bySku = new Map(items.map((i) => [i.sku, i]));
+    expect(bySku.get("SOFA")).toEqual({
+      sku: "SOFA",
+      regular_price: "2400",
+      rank_math_description: "Sofa parent description.",
+      woo_id: 301,
+      parent_id: null,
+      is_variation: false,
+    });
+    expect(bySku.get("TABLE")).toMatchObject({ woo_id: 302, parent_id: null, is_variation: false, rank_math_description: null });
+    expect(bySku.get("SOFA-72")).toEqual({
+      sku: "SOFA-72",
+      regular_price: "2400",
+      rank_math_description: "Sofa parent description.",
+      woo_id: 3011,
+      parent_id: 301,
+      is_variation: true,
+    });
+    expect(bySku.get("SOFA-84")).toMatchObject({ rank_math_description: "Sofa 84 own description.", parent_id: 301, is_variation: true });
+    expect(bySku.get("SOFA-96")).toMatchObject({ rank_math_description: "Sofa parent description.", parent_id: 301, is_variation: true });
+
+    const site = siteTruthFromSnapshot({ generatedAt: "2026-12-27T12:30:00.000Z", items });
+    // 1 of 2 parents described = 0.50 -> open.
+    expect(site.seoMetaAvailable).toBe(true);
+    expect(site.items.get("SOFA-72")?.seoDescription).toBe("Sofa parent description.");
+    expect(site.items.get("SOFA-84")?.seoDescription).toBe("Sofa 84 own description.");
+  });
+
+  it("the reader also passes a parent's description down to a tagged variation stored blank", () => {
+    const site = siteTruthFromSnapshot({
+      generatedAt: "2026-12-27T12:30:00.000Z",
+      items: [
+        parentRow("CHAIR", 400, "Chair parent description."),
+        variationRow("CHAIR-ARM", 4001, 400, null),
+        variationRow("CHAIR-SIDE", 4002, 400, "   "),
+      ],
+    });
+    expect(site.seoMetaAvailable).toBe(true);
+    expect(site.items.get("CHAIR-ARM")?.seoDescription).toBe("Chair parent description.");
+    expect(site.items.get("CHAIR-SIDE")?.seoDescription).toBe("Chair parent description.");
+    const q = buildReviewQueue({
+      hubRows: [
+        sampleHubRow({ globalSku: "CHAIR-ARM", listingId: "l-arm" }),
+        sampleHubRow({ globalSku: "CHAIR-SIDE", listingId: "l-side" }),
+      ],
+      site,
+    });
+    expect(q.cards.seo_woo_blank).toHaveLength(0);
+    expect(q.cards.seo_woo_ellipsis).toHaveLength(0);
+  });
+
+  it("reads untagged (older) snapshot payloads with the earlier all-SKU 80% rule, so they never newly open the gate", async () => {
+    // 3 of 5 = 0.60: above the new parent floor but below the earlier rule; it must stay closed.
+    const untagged = {
+      generatedAt: "2026-12-27T12:30:00.000Z",
+      items: [
+        { sku: "A", regular_price: "100", rank_math_description: "Desc A" },
+        { sku: "B", regular_price: "200", rank_math_description: "Desc B" },
+        { sku: "C", regular_price: "300", rank_math_description: "Desc C" },
+        { sku: "D", regular_price: "400", rank_math_description: null },
+        { sku: "E", regular_price: "500", rank_math_description: null },
+      ],
+    };
+    const legacy = siteTruthFromSnapshot(untagged);
+    expect(legacy.seoMetaAvailable).toBe(false);
+    expect(legacy.items.get("A")?.price).toBe(100);
+    expect(legacy.items.get("A")?.seoGroupKey).toBe("sku:A");
+    expect(legacy.items.get("A")?.seoIsParent).toBe(true);
+
+    // The measured real payload shape: 54 of 262 SKUs described reads 0.206 and stays closed.
+    const realShape: SnapshotRow[] = taggedPayload(54, 81, 0).items.map((i) => ({
+      sku: i.sku,
+      regular_price: i.regular_price,
+      rank_math_description: i.rank_math_description,
+    }));
+    for (let i = 0; i < 181; i += 1) realShape.push({ sku: `VAR-${i}`, regular_price: "1000", rank_math_description: null });
+    expect(realShape).toHaveLength(262);
+    expect(siteTruthFromSnapshot({ generatedAt: "2026-12-27T12:30:00.000Z", items: realShape }).seoMetaAvailable).toBe(false);
+
+    // A partly tagged payload is read as untagged: the same 3 of 5 stays closed.
+    const partlyTagged: { generatedAt: string; items: SnapshotRow[] } = {
+      generatedAt: "2026-12-27T12:30:00.000Z",
+      items: [
+        parentRow("A", 1, "Desc A"),
+        parentRow("B", 2, "Desc B"),
+        parentRow("C", 3, "Desc C"),
+        parentRow("D", 4, null),
+        { sku: "E", regular_price: "500", rank_math_description: null },
+      ],
+    };
+    expect(siteTruthFromSnapshot(partlyTagged).seoMetaAvailable).toBe(false);
+    // Fully tagged, the same 3 of 5 parents (0.60) opens.
+    partlyTagged.items[4] = parentRow("E", 5, null);
+    expect(siteTruthFromSnapshot(partlyTagged).seoMetaAvailable).toBe(true);
+    // A variation without a usable parent id, or a parent without its own id, is not a valid tag.
+    expect(
+      siteTruthFromSnapshot({
+        generatedAt: "2026-12-27T12:30:00.000Z",
+        items: [parentRow("A", 1, "Desc A"), { ...variationRow("A-1", 11, 1, null), parent_id: 0 }],
+      }).items.get("A")?.seoGroupKey,
+    ).toBe("sku:A");
+    expect(
+      siteTruthFromSnapshot({
+        generatedAt: "2026-12-27T12:30:00.000Z",
+        items: [{ ...parentRow("A", 1, "Desc A"), woo_id: null }],
+      }).items.get("A")?.seoGroupKey,
+    ).toBe("sku:A");
+
+    // The stored-row loader keeps older rows untagged and keeps tags on newer rows.
+    const nowMs = Date.parse("2026-12-28T12:00:00.000Z");
+    const loadOnce = async (items: unknown[]) => {
+      h.auditRows = [
+        { createdAt: new Date(nowMs - 60_000), afterState: { generatedAt: new Date(nowMs - 60_000).toISOString(), items } },
+      ];
+      return loadReviewQueue({
+        env: { REVIEW_SITE_TRUTH_SOURCE: "snapshot" },
+        loadHubRows: async () => [sampleHubRow({ globalSku: "D", aluminumMsrp: "400" })],
+        loadHarvest: () => null,
+        loadDecided: async () => new Set<string>(),
+        nowMs,
+      });
+    };
+    const fromOldRow = await loadOnce(untagged.items);
+    expect(fromOldRow.status).toBe("ok");
+    if (fromOldRow.status === "ok") {
+      expect(fromOldRow.queue.available.seo_woo_blank).toBe(false);
+      expect(fromOldRow.queue.cards.seo_woo_blank).toHaveLength(0);
+    }
+    const fromNewRow = await loadOnce([
+      parentRow("A", 1, "Desc A"),
+      parentRow("B", 2, "Desc B"),
+      parentRow("C", 3, "Desc C"),
+      parentRow("D", 4, null),
+      parentRow("E", 5, null),
+    ]);
+    expect(fromNewRow.status).toBe("ok");
+    if (fromNewRow.status === "ok") {
+      expect(fromNewRow.queue.available.seo_woo_blank).toBe(true);
+      expect(fromNewRow.queue.cards.seo_woo_blank.map((c) => c.globalSku)).toEqual(["D"]);
+    }
+  });
+
+  it("raises exactly one card for a 3-size parent with no description: the parent's Hub row, else the lead variation row", () => {
+    const items = [
+      parentRow("SOFA", 500, null),
+      variationRow("SOFA-96", 5003, 500, null),
+      variationRow("SOFA-72", 5001, 500, null),
+      variationRow("SOFA-84", 5002, 500, null),
+      parentRow("OTHER", 501, "Other parent description."),
+    ];
+    const site = siteTruthFromSnapshot({ generatedAt: "2026-12-27T12:30:00.000Z", items });
+    expect(site.seoMetaAvailable).toBe(true);
+
+    const variationRows = ["SOFA-96", "SOFA-84", "SOFA-72"].map((sku, i) =>
+      sampleHubRow({
+        globalSku: sku,
+        listingId: `l-${sku}`,
+        productName: `Sofa ${sku}`,
+        storefrontDisplayTitle: `Sofa ${sku}`,
+        aluminumMsrp: String(1000 + i),
+      }),
+    );
+    const withParent = buildReviewQueue({
+      hubRows: [...variationRows, sampleHubRow({ globalSku: "SOFA", listingId: "l-SOFA" })],
+      site,
+    });
+    expect(withParent.cards.seo_woo_blank.map((c) => c.globalSku)).toEqual(["SOFA"]);
+    expect(withParent.cards.seo_woo_blank[0]!.listingId).toBe("l-SOFA");
+    expect(withParent.cards.seo_woo_blank[0]!.before).toBeNull();
+
+    const variationsOnly = buildReviewQueue({ hubRows: variationRows, site });
+    expect(variationsOnly.cards.seo_woo_blank.map((c) => c.globalSku)).toEqual(["SOFA-72"]);
+    expect(variationsOnly.cards.seo_woo_blank[0]!.listingId).toBe("l-SOFA-72");
+    // The rule does not depend on Hub row order.
+    expect(
+      buildReviewQueue({ hubRows: [...variationRows].reverse(), site }).cards.seo_woo_blank.map((c) => c.globalSku),
+    ).toEqual(["SOFA-72"]);
+
+    // An ellipsis parent description likewise yields one informational card for the whole family.
+    const ellipsis = siteTruthFromSnapshot({
+      generatedAt: "2026-12-27T12:30:00.000Z",
+      items: [
+        parentRow("SOFA", 500, "Sofa built for desert patios and long summers..."),
+        variationRow("SOFA-72", 5001, 500, null),
+        variationRow("SOFA-84", 5002, 500, null),
+        variationRow("SOFA-96", 5003, 500, null),
+      ],
+    });
+    const ellipsisQ = buildReviewQueue({ hubRows: variationRows, site: ellipsis });
+    expect(ellipsisQ.cards.seo_woo_blank).toHaveLength(0);
+    expect(ellipsisQ.cards.seo_woo_ellipsis.map((c) => c.globalSku)).toEqual(["SOFA-72"]);
+    expect(ellipsisQ.cards.seo_woo_ellipsis[0]!.before).toBe("Sofa built for desert patios and long summers...");
+
+    // A described parent never yields a blank card for any of its variations.
+    const described = siteTruthFromSnapshot({
+      generatedAt: "2026-12-27T12:30:00.000Z",
+      items: [
+        parentRow("SOFA", 500, "Sofa parent description."),
+        variationRow("SOFA-72", 5001, 500, null),
+        variationRow("SOFA-84", 5002, 500, null),
+        variationRow("SOFA-96", 5003, 500, null),
+      ],
+    });
+    const describedQ = buildReviewQueue({ hubRows: variationRows, site: described });
+    expect(describedQ.cards.seo_woo_blank).toHaveLength(0);
+    expect(describedQ.cards.seo_woo_ellipsis).toHaveLength(0);
+  });
+
+  it("gives a harvest-only SKU no SEO card while it keeps its non-SEO cards", () => {
+    const harvestSite = siteTruthFromHarvest({
+      generatedAt: "2026-12-20T00:00:00.000Z",
+      tab3CatalogRows: [{ globalSku: "HARVEST-ONLY", livePrice: 900 }],
+      tab2Conflicts: [],
+    } as never);
+    const site = siteTruthFromSnapshot(
+      {
+        generatedAt: "2026-12-27T12:30:00.000Z",
+        items: [parentRow("IN-SNAP", 600, null), parentRow("IN-SNAP-B", 601, "Described.")],
+      },
+      harvestSite,
+    );
+    expect(site.seoMetaAvailable).toBe(true);
+    expect(site.items.get("HARVEST-ONLY")?.seoGroupKey).toBeUndefined();
+    const q = buildReviewQueue({
+      hubRows: [
+        sampleHubRow({ globalSku: "HARVEST-ONLY", listingId: "l-h", aluminumMsrp: "1000" }),
+        sampleHubRow({ globalSku: "IN-SNAP", listingId: "l-s", aluminumMsrp: "1000" }),
+      ],
+      site,
+    });
+    expect(q.cards.seo_woo_blank.map((c) => c.globalSku)).toEqual(["IN-SNAP"]);
+    expect(q.cards.seo_woo_ellipsis).toHaveLength(0);
+    // The harvest-only SKU keeps its harvest price check: Hub 1000 vs website 900 is a major gap.
+    expect(q.cards.price_major.map((c) => c.globalSku)).toEqual(["HARVEST-ONLY"]);
+  });
+
+  it("leaves every non-SEO bucket identical across harvest, untagged snapshot, and tagged snapshot sources", async () => {
+    const nowMs = Date.parse("2026-12-28T12:00:00.000Z");
+    const freshGeneratedAt = new Date(nowMs - 60 * 60 * 1000).toISOString();
+    const sharedBody =
+      "Powder-coated aluminum frame crafted for desert sun, coastal salt air, and commercial hospitality patios.";
+    const harvest = {
+      generatedAt: "2026-12-20T00:00:00.000Z",
+      tab3CatalogRows: [
+        { globalSku: "SKU-CRATE", livePrice: 1000 },
+        { globalSku: "SKU-HEIGHT", livePrice: 1200 },
+        { globalSku: "SKU-TYPO", livePrice: 750 },
+        { globalSku: "SKU-ROUND", livePrice: 820 },
+      ],
+      tab2Conflicts: [
+        { globalSku: "SKU-CRATE", field: "dimensions", hubValue: '36" x 36" x 32"', liveValue: '40" x 40" x 32"', stagingValue: null },
+        { globalSku: "SKU-HEIGHT", field: "dimensions", hubValue: '36" x 36" x 32"', liveValue: '36" x 36" x 36"', stagingValue: null },
+        { globalSku: "SKU-TYPO", field: "dimensions", hubValue: '36" x 36" x 32"', liveValue: '36" x 28" x 32"', stagingValue: null },
+        { globalSku: "SKU-CRATE", field: "marketing_description", hubValue: "a", liveValue: sharedBody, stagingValue: null },
+        { globalSku: "SKU-HEIGHT", field: "marketing_description", hubValue: "b", liveValue: sharedBody, stagingValue: null },
+      ],
+    };
+    const dims = { overallWidthIn: "36", overallDepthIn: "36", overallHeightIn: "32" };
+    const hubRows: HubReviewRow[] = [
+      sampleHubRow({ globalSku: "SKU-CRATE", listingId: "l-1", aluminumMsrp: "1000", ...dims }),
+      sampleHubRow({ globalSku: "SKU-HEIGHT", listingId: "l-2", aluminumMsrp: "1200", ...dims }),
+      sampleHubRow({ globalSku: "SKU-TYPO", listingId: "l-3", aluminumMsrp: "600", ...dims }),
+      sampleHubRow({ globalSku: "SKU-ROUND", listingId: "l-4", aluminumMsrp: "800" }),
+      sampleHubRow({ globalSku: "SKU-NOMSRP", listingId: "l-5", aluminumMsrp: null, wooSku: "SKU-NOMSRP" }),
+      sampleHubRow({ globalSku: "SKU-TRUNC", listingId: "l-6", seoDescription: "Bravada Sofa cut off mid sentence and never..." }),
+    ];
+    const tagged: SnapshotRow[] = [
+      parentRow("SKU-CRATE", 1, null, "1000"),
+      parentRow("SKU-HEIGHT", 2, "Bravada Lounge Chair built for outdoor living...", "1200"),
+      parentRow("SKU-TYPO", 3, "Bravada Side Table in welded powder-coated aluminum.", "750"),
+      parentRow("SKU-ROUND", 4, "Bravada Round Table in welded powder-coated aluminum.", "820"),
+    ];
+    const untagged: SnapshotRow[] = tagged.map((i) => ({
+      sku: i.sku,
+      regular_price: i.regular_price,
+      rank_math_description: i.rank_math_description,
+    }));
+    const run = (env: Record<string, string>, items: SnapshotRow[] = []) =>
+      loadReviewQueue({
+        env,
+        loadHubRows: async () => hubRows,
+        loadHarvest: () => harvest as never,
+        loadSnapshot: async () => ({ generatedAt: freshGeneratedAt, items }),
+        loadDecided: async () => new Set<string>(),
+        nowMs,
+      });
+    const harvestRes = await run({ REVIEW_SITE_TRUTH_SOURCE: "harvest" });
+    const untaggedRes = await run({ REVIEW_SITE_TRUTH_SOURCE: "snapshot" }, untagged);
+    const taggedRes = await run({ REVIEW_SITE_TRUTH_SOURCE: "snapshot" }, tagged);
+    expect(harvestRes.status).toBe("ok");
+    expect(untaggedRes.status).toBe("ok");
+    expect(taggedRes.status).toBe("ok");
+    if (harvestRes.status !== "ok" || untaggedRes.status !== "ok" || taggedRes.status !== "ok") return;
+
+    for (const bucket of NON_SEO_BUCKETS) {
+      const base = harvestRes.queue.cards[bucket].map((c) => c.cardId);
+      expect(untaggedRes.queue.cards[bucket].map((c) => c.cardId), bucket).toEqual(base);
+      expect(taggedRes.queue.cards[bucket].map((c) => c.cardId), bucket).toEqual(base);
+    }
+    expect(harvestRes.queue.cards.dims_site_crate.length).toBeGreaterThan(0);
+    expect(harvestRes.queue.cards.dims_height_plus4.length + harvestRes.queue.cards.dims_typo.length).toBeGreaterThan(0);
+    expect(harvestRes.queue.cards.body_copy_duplicate).toHaveLength(1);
+    expect(harvestRes.queue.cards.price_rounding.map((c) => c.globalSku)).toEqual(["SKU-ROUND"]);
+    expect(harvestRes.queue.cards.price_major.map((c) => c.globalSku)).toEqual(["SKU-TYPO"]);
+    expect(harvestRes.queue.cards.msrp_blank_aluminum.map((c) => c.globalSku)).toEqual(["SKU-NOMSRP"]);
+    expect(harvestRes.queue.cards.seo_hub_truncated.map((c) => c.globalSku)).toEqual(["SKU-TRUNC"]);
+
+    // SEO buckets: closed on harvest; the tagged parent-only gate (3 of 4) opens with one card per page.
+    for (const bucket of SEO_BUCKETS) {
+      expect(harvestRes.queue.available[bucket]).toBe(false);
+      expect(harvestRes.queue.cards[bucket]).toHaveLength(0);
+      expect(taggedRes.queue.available[bucket]).toBe(true);
+    }
+    expect(taggedRes.queue.cards.seo_woo_blank.map((c) => c.globalSku)).toEqual(["SKU-CRATE"]);
+    expect(taggedRes.queue.cards.seo_woo_ellipsis.map((c) => c.globalSku)).toEqual(["SKU-HEIGHT"]);
   });
 });
