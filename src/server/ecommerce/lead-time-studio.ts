@@ -72,10 +72,11 @@ export const LEAD_TIME_COPY = {
 
 export function leadTimeEditAccess(actor: LeadTimeActor): {
   canEdit: boolean;
+  isAdmin: boolean;
   partner: boolean;
   reason: string | null;
 } {
-  if (!actor?.email) return { canEdit: false, partner: false, reason: LEAD_TIME_COPY.unauthorized };
+  if (!actor?.email) return { canEdit: false, isAdmin: false, partner: false, reason: LEAD_TIME_COPY.unauthorized };
   const email = actor.email.trim().toLowerCase();
   const partner = actor.partner === true || isPartnerSession({ email, ghl_role: actor.ghl_role ?? null });
   // The anonymous GHL iframe principal is never an editor.
@@ -87,6 +88,7 @@ export function leadTimeEditAccess(actor: LeadTimeActor): {
   const canEdit = !partner && (approver || admin);
   return {
     canEdit,
+    isAdmin: !partner && admin,
     partner,
     reason: canEdit ? null : partner ? LEAD_TIME_COPY.readOnlyPartner : LEAD_TIME_COPY.readOnlyStaff,
   };
@@ -109,6 +111,7 @@ export type LeadTimeStudioDeps = {
   bustCache?: () => Promise<void>;
   env?: Record<string, string | undefined>;
   pushSku?: (sku: string) => Promise<{ ok: boolean; practice?: boolean; error?: string }>;
+  loadVendorRows?: () => Promise<VendorRow[]>;
 };
 
 async function defaultAudit(entry: Parameters<NonNullable<LeadTimeStudioDeps["audit"]>>[0]): Promise<void> {
@@ -139,6 +142,8 @@ export type LeadTimeStudioView = {
   ok: true;
   tableStatus: LoadedLeadTimeRules["status"];
   canEdit: boolean;
+  isAdmin: boolean;
+  pendingVendorRenameCount: number | null;
   readOnlyReason: string | null;
   websiteMode: "live" | "practice";
   defaults: Array<{ originKind: keyof typeof DEFAULT_LEAD_TIMES; label: string } & (typeof DEFAULT_LEAD_TIMES)["in_house"]>;
@@ -154,12 +159,23 @@ export async function getLeadTimeStudioView(
   if (!actor?.email) return { status: 401, body: { ok: false, error: LEAD_TIME_COPY.unauthorized } };
   const access = leadTimeEditAccess(actor);
   const loaded = await (deps.loadRules ?? (() => loadLeadTimeRules()))();
+  let pendingVendorRenameCount: number | null = null;
+  if (access.isAdmin) {
+    try {
+      const rows = await (deps.loadVendorRows ?? defaultLoadVendorRows)();
+      pendingVendorRenameCount = planVendorNameNormalization(rows).length;
+    } catch {
+      pendingVendorRenameCount = null;
+    }
+  }
   return {
     status: 200,
     body: {
       ok: true,
       tableStatus: loaded.status,
       canEdit: access.canEdit && loaded.status === "ready",
+      isAdmin: access.isAdmin,
+      pendingVendorRenameCount,
       readOnlyReason: access.reason ?? (loaded.status === "ready" ? null : LEAD_TIME_COPY.pendingMigration),
       websiteMode: assertCatalogWriteAllowed(deps.env).allowed ? "live" : "practice",
       defaults: (["in_house", "third_party"] as const).map((originKind) => ({
@@ -194,7 +210,7 @@ export async function getLeadTimeForProduct(
   actor: LeadTimeActor,
   input: { globalSku: string; familySku?: string | null; vendorName?: string | null; productName?: string | null; collectionLabel?: string | null },
   deps: LeadTimeStudioDeps = {},
-): Promise<StudioResult<{ ok: true; resolved: ResolvedLeadTime; canEdit: boolean; readOnlyReason: string | null } | { ok: false; error: string }>> {
+): Promise<StudioResult<{ ok: true; resolved: ResolvedLeadTime; canEdit: boolean; isAdmin: boolean; readOnlyReason: string | null } | { ok: false; error: string }>> {
   if (!actor?.email) return { status: 401, body: { ok: false, error: LEAD_TIME_COPY.unauthorized } };
   const access = leadTimeEditAccess(actor);
   const loaded = await (deps.loadRules ?? (() => loadLeadTimeRules()))();
@@ -215,6 +231,7 @@ export async function getLeadTimeForProduct(
         loaded.index,
       ),
       canEdit: access.canEdit && loaded.status === "ready",
+      isAdmin: access.isAdmin,
       readOnlyReason: access.reason ?? (loaded.status === "ready" ? null : LEAD_TIME_COPY.pendingMigration),
     },
   };

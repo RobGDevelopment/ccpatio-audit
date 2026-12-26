@@ -18,6 +18,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   getLeadTimeForSkuAction,
   getLeadTimeStudioAction,
+  normalizeCatalogVendorNamesAction,
   saveLeadTimeRuleAction,
   syncLeadTimesToWooAction,
 } from "../lead-time-actions";
@@ -132,6 +133,11 @@ export function LeadTimeStudioModal({ open, onClose, embedToken = null, focusSku
   if (!open) return null;
 
   const canEdit = Boolean(view && "canEdit" in view && view.canEdit);
+  const isAdmin = Boolean(view && "isAdmin" in view && view.isAdmin);
+  const pendingVendorRenameCount =
+    view && "pendingVendorRenameCount" in view && typeof view.pendingVendorRenameCount === "number"
+      ? view.pendingVendorRenameCount
+      : null;
   const readOnlyReason = view && "readOnlyReason" in view ? view.readOnlyReason : null;
   const practice = view && "websiteMode" in view ? view.websiteMode !== "live" : true;
   const defaults = view && "defaults" in view && Array.isArray(view.defaults) ? view.defaults : [];
@@ -186,6 +192,42 @@ export function LeadTimeStudioModal({ open, onClose, embedToken = null, focusSku
               ? res.error
               : "The website push did not finish.",
       );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function unifyTenjamVendorName() {
+    if (!isAdmin) return;
+    const plannedText =
+      pendingVendorRenameCount != null
+        ? `${pendingVendorRenameCount} vendor row(s)`
+        : "all matching vendor rows";
+    if (
+      typeof window !== "undefined" &&
+      !window.confirm(
+        `Unify vendor name to Tenjam for ${plannedText}? This updates catalog brand names in the Hub.`,
+      )
+    ) {
+      return;
+    }
+    setBusy(true);
+    setMessage(null);
+    try {
+      const res = await normalizeCatalogVendorNamesAction(embedToken);
+      const baseMsg =
+        "message" in res && typeof res.message === "string"
+          ? res.message
+          : "error" in res && typeof res.error === "string"
+            ? res.error
+            : "Brand names could not be updated right now.";
+      const changed = "changed" in res && typeof res.changed === "number" ? res.changed : null;
+      const toastText = res.status === 200 && changed != null ? `${baseMsg} (${changed} changed)` : baseMsg;
+      setMessage(toastText);
+      onToast?.(toastText);
+      if (res.status === 200) {
+        await reload();
+      }
     } finally {
       setBusy(false);
     }
@@ -456,6 +498,17 @@ export function LeadTimeStudioModal({ open, onClose, embedToken = null, focusSku
                   title={practice ? "Website publishing is locked (Practice)" : undefined}
                 >
                   {practice ? "Send to website (locked in Practice)" : "Send to website now"}
+                </button>
+              ) : null}
+              {isAdmin ? (
+                <button
+                  type="button"
+                  onClick={() => void unifyTenjamVendorName()}
+                  disabled={busy}
+                  className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+                  data-testid="lead-time-unify-tenjam"
+                >
+                  Unify vendor name to Tenjam
                 </button>
               ) : null}
             </div>

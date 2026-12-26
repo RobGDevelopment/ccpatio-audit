@@ -13,6 +13,7 @@ import { miaApprovedReadinessFlags } from "@/server/ecommerce/mia-resolution";
 import { CatalogFamilyCardsSkeleton } from "../CatalogFirstPaintSkeleton";
 import {
   familyChecksWaiting,
+  studioReadinessLabel,
   type ReadinessDots,
   type StudioCardMeta,
 } from "@/lib/catalog/cascading-explorer";
@@ -255,9 +256,13 @@ export default function WebsiteFamilyCards({
                     </span>
                   ) : null}
                 </button>
-                <p className="mt-1 pl-6 text-[11px] text-slate-700">
+                <p
+                  className="mt-1 pl-6 text-[11px] text-slate-700"
+                  data-testid={`${testIdPrefix}-readiness-${key}`}
+                >
                   {card.variationSummary} · {card.childCount} SKU
-                  {card.childCount === 1 ? "" : "s"} · {card.readinessLabel}
+                  {card.childCount === 1 ? "" : "s"} ·{" "}
+                  {studioMode && meta ? studioReadinessLabel(meta.dots) : card.readinessLabel}
                 </p>
                 {studioMode && meta ? (
                   <div className="mt-1.5 flex flex-wrap items-center gap-1.5 pl-6" data-testid={`${testIdPrefix}-studio-${key}`}>

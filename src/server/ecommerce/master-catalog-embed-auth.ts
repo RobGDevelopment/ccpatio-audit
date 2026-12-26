@@ -137,7 +137,7 @@ export async function resolveMasterCatalogEmbedAuth(
         ok: false,
         reason: "email_denied",
         message:
-          "Limited to Mia, Kian, Alejandra, Paula, Rob (rjg.cal@gmail.com), SuperAdmin, and authorized executive GHL embed sessions.",
+          "Limited to Mia, Kian, Alejandra, Paula, Rob, SuperAdmin, and authorized executive GHL embed sessions — contact your CC Patio Hub administrator.",
         setupUrl: SETUP_HINT,
       };
     }
@@ -160,7 +160,7 @@ export async function resolveMasterCatalogEmbedAuth(
       ok: false,
       reason: "email_denied",
       message:
-        "Limited to Mia, Kian, Alejandra, Paula, Rob (rjg.cal@gmail.com), SuperAdmin, and authorized executive GHL embed sessions.",
+        "Limited to Mia, Kian, Alejandra, Paula, Rob, SuperAdmin, and authorized executive GHL embed sessions — contact your CC Patio Hub administrator.",
       setupUrl: SETUP_HINT,
     };
   }

@@ -14,6 +14,7 @@ import { getDb } from "@/server/db/client";
 import { catalog_lead_time_rules } from "@/server/db/schema";
 import { describeRosterLoadFailure } from "@/server/ecommerce/roster-load-error";
 import {
+  familyRuleSkuAmong,
   indexLeadTimeRules,
   isLeadTimeScopeType,
   resolveLeadTime,
@@ -187,6 +188,7 @@ export async function resolveLeadTimeMetaForPush(
   input: {
     globalSku: string;
     familySku?: string | null;
+    familyMemberSkus?: readonly string[];
     vendorName?: string | null;
     productOrigin?: string | null;
     productName?: string | null;
@@ -207,9 +209,16 @@ export async function resolveLeadTimeMetaForPush(
     productName: input.productName,
     collectionLabel: input.collectionLabel,
   });
+  const members =
+    input.familyMemberSkus && input.familyMemberSkus.length > 0
+      ? input.familyMemberSkus
+      : input.familySku
+        ? [input.familySku]
+        : [input.globalSku];
+  const familySku = familyRuleSkuAmong(members, index) ?? input.familySku ?? null;
   return wooLeadTimeMeta(
     resolveLeadTime(
-      { globalSku: input.globalSku, familySku: input.familySku ?? null, vendorName: input.vendorName ?? null, originKind },
+      { globalSku: input.globalSku, familySku, vendorName: input.vendorName ?? null, originKind },
       index,
     ),
   );

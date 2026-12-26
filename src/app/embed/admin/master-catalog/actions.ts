@@ -2,7 +2,6 @@
 
 import { getDb } from "@/server/db/client";
 import { actorDisplayName } from "@/lib/privacy/actor-display-name";
-import { PARTNER_LIVE_PUSH_DENIED_MESSAGE } from "@/lib/partner-live-push-message";
 import { createClient } from "@/utils/supabase/server";
 import { commercialOverrideAllowed } from "@/server/quotes/override-role";
 import {
@@ -3485,8 +3484,7 @@ async function buildHubParentForFamilyPush(input: {
       return resolveLeadTimeMetaForPush({
         globalSku: seed.globalSku,
         familySku: anchor.globalSku,
-        // Stage 4 QC: the vendor lives on `thirdParty.vendorName` (EcommerceListing has no top-level
-        // `vendorName`), so vendor rules and the 3P default apply on the Woo push like in the feeds.
+        familyMemberSkus: [seed.globalSku, ...variationRows.map((r) => r.globalSku)],
         vendorName: seed.thirdParty?.vendorName ?? null,
         productName: seed.productName,
         collectionLabel: seed.collectionLabel,
@@ -3708,7 +3706,9 @@ export async function pushSkuToWoo(
   // identities (partner_ecommerce claim) stay staging-only — isTrustedLivePushSession.
   // Phase 5.1 Stage 4 (R1): the 5 named catalog approvers push live once their identity
   // is verified (Hub login, or a verified Staff Sign-In approver token) — live-push-trust.
+  let partnerActor = false;
   if (isPartnerSession(session) && !(await resolveLiveCatalogPushTrust(session)).trusted) {
+    partnerActor = true;
     try {
       const { hydrateWooConnectionFromDb } = await import(
         "@/server/woocommerce/woo-credentials-store"
@@ -3718,12 +3718,14 @@ export async function pushSkuToWoo(
       // soft — resolveWooConnection still reads env
     }
     const conn = resolveWooConnection();
-    const targetEnv = classifyWooTargetEnvironment(conn.configured ? conn.host : null);
-    if (targetEnv !== "Staging") {
+    const blockReason = partnerWooWriteBlockReason({
+      activeHost: conn.configured ? conn.host : null,
+      requireVerifiedStaging: true,
+    });
+    if (blockReason) {
       return {
         ok: false as const,
-        error:
-          PARTNER_LIVE_PUSH_DENIED_MESSAGE,
+        error: blockReason,
       };
     }
   }
@@ -3743,6 +3745,7 @@ export async function pushSkuToWoo(
       includeCopy: hasCuratedCopy,
       overrideCategories: options?.preserveWebsiteCategories === false,
       preserveWpImages: options?.overwriteLegacyMedia !== true,
+      actor: { partner: partnerActor },
     });
     if (result.practice) {
       // Lock flipped between the entry check and the push: no writeback, no Sentinel scan.
@@ -3805,6 +3808,9 @@ export async function pushSkuToWoo(
     if (error instanceof Error && error.name === "CatalogPracticeModeError") {
       // Chokepoint refusal is Practice, not a sync failure: leave the Hub sync status alone.
       return { ok: false as const, practice: true as const, error: CATALOG_PRACTICE_MESSAGE };
+    }
+    if (error instanceof Error && error.name === "PartnerProductionWriteError") {
+      return { ok: false as const, error: error.message };
     }
     await writebackWooProductIds({
       childSkus: built.childSkus,
@@ -4650,6 +4656,7 @@ export async function getEcommercePortalAccess(
   ok: true;
   canAccess: boolean;
   canFullCatalog: boolean;
+  isPartnerPrincipal: boolean;
   email: string | null;
   role: string | null;
   embedSession: boolean;
@@ -4674,6 +4681,10 @@ export async function getEcommercePortalAccess(
   const effectiveRole = role ?? session.ghl_role ?? null;
   const embedSession =
     isEmbedPrincipal(session) || effectiveRole === "partner_ecommerce";
+  const isPartnerPrincipal = isPartnerSession({
+    email: session.email,
+    ghl_role: effectiveRole,
+  });
   return {
     ok: true,
     canAccess: canAccessEcommercePortal({
@@ -4685,6 +4696,7 @@ export async function getEcommercePortalAccess(
       effectiveRole === "partner_ecommerce"
         ? false
         : canAccessFullMasterCatalog({ email: session.email, role: effectiveRole }),
+    isPartnerPrincipal,
     email: session.email,
     role: effectiveRole,
     embedSession,

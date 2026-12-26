@@ -139,6 +139,9 @@ const THEMES = ["dark", "daylight"] as const;
 const THEME_LABEL = { dark: "Showroom Dark", daylight: "Arizona Daylight" } as const;
 const DESKTOP_VIEWPORT = { name: "Desktop 1440×900", width: 1440, height: 900 } as const;
 
+// Shared email detector: ignores @2x. / @3x. retina asset filenames while matching real addresses.
+const EMAIL_RE = /[A-Za-z0-9._%+-]+@(?![23]x\.)[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+
 // Non-global on purpose: RegExp.test() with /g keeps lastIndex between calls.
 const LEAK_PATTERNS: readonly RegExp[] = [
   /sk_(live|test)_[0-9a-zA-Z]{8,}/,
@@ -146,7 +149,7 @@ const LEAK_PATTERNS: readonly RegExp[] = [
   /eyJ[0-9a-zA-Z_-]{10,}\.[0-9a-zA-Z_-]{10,}\.[0-9a-zA-Z_-]{10,}/,
   /postgres(ql)?:\/\/[^\s/]+@/i,
   /ccpatio-(staff|embed)-sess\.[A-Za-z0-9_-]+\.[0-9a-f]{16,}/,
-  /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/,
+  new RegExp(EMAIL_RE.source),
   /\/storage\/v1\/object\/public\/product-specs\/customer-specs\//,
   /(?:tel:|sms:)\+?\d{10,15}|(?:\+1[-.\s]?)?\(\d{3}\)[-.\s]?\d{3}[-.\s]\d{4}|\+1\d{10}\b/,
 ];
@@ -288,7 +291,7 @@ async function runFeedAudit(baseUrl: string): Promise<FeedAudit> {
   const allBodies = [merchant.body, llms.body, full.body, jsonLd.body].join("\n");
   const legacyVendorNameHits = (allBodies.match(/tenjam\s*baja/gi) ?? []).length;
   const internalBrandHits = findInternalBrandLeak(allBodies).length;
-  const emailHits = (allBodies.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g) ?? []).length;
+  const emailHits = (allBodies.match(EMAIL_RE) ?? []).length;
   const noindexAll = [merchant, llms, full, jsonLd].every((r) => /noindex/i.test(r.robots));
 
   // Holding cross-check (read-only, bounded): every feed SKU must be a phase_1 listing, and a
@@ -425,8 +428,8 @@ async function resolveStaffIdentities(needNonSuperAdmin: boolean): Promise<{ sup
 async function domChecksFor(page: Page, spec: PhaseScreenSpec): Promise<string[]> {
   const out: string[] = [];
   const res = await page.evaluate(
-    (args: { selectors: Array<{ selector: string; exact?: number; min?: number }> }) => {
-      const rx = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+    (args: { selectors: Array<{ selector: string; exact?: number; min?: number }>; emailPattern: string }) => {
+      const rx = new RegExp(args.emailPattern, "g");
       const phoneRx = /(?:tel:|sms:)\+?\d{10,15}|(?:\+1[-.\s]?)?\(\d{3}\)[-.\s]?\d{3}[-.\s]\d{4}|\+1\d{10}\b/g;
       const text = document.body?.innerText ?? "";
       const html = document.documentElement.outerHTML;
@@ -438,7 +441,7 @@ async function domChecksFor(page: Page, spec: PhaseScreenSpec): Promise<string[]
         counts: args.selectors.map((s) => document.querySelectorAll(s.selector).length),
       };
     },
-    { selectors: spec.expectSelectorCount ?? [] },
+    { selectors: spec.expectSelectorCount ?? [], emailPattern: EMAIL_RE.source },
   );
   for (const [want, n] of Object.entries(spec.expectTextCount ?? {})) {
     const got = res.text.split(want).length - 1;
@@ -686,7 +689,7 @@ async function runDesktopStep(page: Page, spec: PhaseScreenSpec): Promise<boolea
 
 /** Phase 8 (O-6): email addresses in the raw server-rendered HTML (incl. the RSC flight data). */
 function serverHtmlEmailCount(html: string): number {
-  return (html.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g) ?? []).length;
+  return (html.match(EMAIL_RE) ?? []).length;
 }
 
 /** Plain-English brand problems on one screen (empty = clean). Text is never printed. */
