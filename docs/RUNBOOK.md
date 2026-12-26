@@ -107,6 +107,10 @@ Rotate at most **one** integration credential per evening maintenance window. Ne
 
 ## 8. Five-Minute Rollbacks
 
+- **WordPress Plugin (v1.8.24 -> v1.8.23):**
+  1. Upload the previous build (`output/wp-cutover/ccpatio-hub-shipping-v1.8.23.zip`, kept for rollback) in WP Admin -> Plugins -> Add New -> Replace current.
+  2. Run **NitroPack -> Purge Cache (All Pages)**.
+  3. Run `npx dotenv -e .env.local -- npx tsx scripts/audit/verify-live-v1823.ts --bust=1823` (expect build `1.8.23`). The v1.8.23 frame swatches keep the gold selection tint until the next pick; re-upload v1.8.24 once the cause of the rollback is fixed.
 - **WordPress Plugin (v1.8.23 -> v1.8.22):**
   1. Upload the rollback zip (`output/wp-cutover/ccpatio-hub-shipping-v1.8.22-ROLLBACK.zip`) in WP Admin -> Plugins -> Add New -> Replace current.
   2. Run **NitroPack -> Purge Cache (All Pages)**.
@@ -195,6 +199,19 @@ The storefront cutover uses **NitroPack only** (there are no edge-dashboard purg
 5. **SASWP Cleanup:** In Schema & Structured Data for WP (SASWP) -> Schema Types, disable **Product** and **WooCommerce Product** (keep Organization only if non-duplicating; do not update SASWP during cutover). Validate Bravada Sofa and Laylo Lounger PDPs in Google Rich Results Test (expect valid `ProductGroup`/`Product` with `Offer` and shipping/delivery time, 0 errors).
 6. **Merchant Center:** Configure scheduled fetch for `https://hub.ccpatio.com/api/feeds/google-merchant.xml` daily at `05:00 America/Phoenix` (requires `ALL_EO_MODE=live`).
 7. **WP-Cron & Action Scheduler Check:** In WooCommerce -> Status -> Scheduled Actions -> Past-due, confirm `0` actions older than `15` minutes and confirm `DISABLE_WP_CRON = true` under Site Health -> Info -> Constants (do not GET `wp-cron.php`).
+
+### Plugin Release Gate (required after every plugin upload)
+
+Required after every plugin upload, from v1.8.24 on, after the NitroPack purge and before the storefront is treated as live. GET-only, no credentials:
+
+```powershell
+npx tsx scripts/audit/verify-live-v1824.ts --bust=1824
+npx tsx scripts/audit/verify-live-v1824.ts
+```
+
+- **Plugin build:** the Bravada Sofa PDP must carry `x-ccpatio-hub-build` `1.8.24-*`.
+- **Frame swatch highlight:** the verifier selects the size, clicks every rendered powder-coat frame swatch (the count is printed; at least 6, with Black, Bone, Gray, Beige, Bronze and White present) and, one second after each pick, requires Frame emissive `#000000`, `highlightedMaterials` empty and a canvas yellow share under 1.5%. Every row of the per-swatch table must read `PASS`; any `FAIL` exits non-zero. On a `FAIL`, roll back per §8.
+- **PrimeView fingerprint:** SHA-256 of the 3D Variation Viewer `viewer.js` and `frontend.js` must match the pinned values. A mismatch means PrimeView was updated: re-run `npx vitest run tests/w3d-highlight-clear-contract.test.ts` and the swatch check above before trusting the storefront, then update the pins in `scripts/audit/verify-live-v1824.ts`. `--fingerprints-only` re-checks just the two scripts (for example after a PrimeView update with no plugin upload).
 
 ### Pre-Cutover Historical PO Bills & DLQ Clearance
 

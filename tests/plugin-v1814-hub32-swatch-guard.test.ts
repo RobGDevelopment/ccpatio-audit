@@ -20,6 +20,7 @@ import {
   HUB_SHIPPING_PLUGIN_VERSION as CLIENT_PLUGIN_VERSION,
 } from "@/server/shipping/hub-shipping-plugin-version";
 import { EXPECTED_HUB_VERSION, EXPECTED_ASSET_VER, EXPECTED_BUILD } from "./helpers/expected-hub-version";
+import { powderFinishesFromPhp, runHighlightContract, w3dFooterScripts } from "./helpers/w3d-highlight-harness";
 
 const SUPA = "https://nnvxmrwazvxuojgvzxrz.supabase.co/storage/v1/object/public/product-images/finishes";
 /** v1.8.18 content-addressed object path: a new URL per byte change, so the CDN can never serve stale bytes. */
@@ -443,6 +444,19 @@ describe("plugin v1.8.18 — hub32 swatch guard + air-gap", () => {
     expect(php).toContain("data-cc-v1815-totals-busy");
     expect(php).not.toContain('qsa("button,a,span")');
     expect(php).not.toContain("_uxMo.observe(document.body");
+  });
+
+  it("zeroEmissiveScene is backed by the behavioural highlight-clear contract in both W3D modes", async () => {
+    // The string check above only proves the legacy emissive reset is present. This runs the real
+    // native and legacy footers through PrimeView's select-then-apply picks and requires the frame
+    // to end with emissive #000000 and no highlighted material after every pick.
+    const finishes = powderFinishesFromPhp(php);
+    expect(finishes.length).toBeGreaterThanOrEqual(6);
+    for (const mode of ["native", "legacy"] as const) {
+      const report = await runHighlightContract(w3dFooterScripts(php, mode), finishes, mode);
+      expect(report.picks.length, mode).toBe(finishes.length * 3);
+      expect(report.failures, mode).toEqual([]);
+    }
   });
 
   it("packages POSIX zip with top-level ccpatio-hub-shipping/ prefix", () => {

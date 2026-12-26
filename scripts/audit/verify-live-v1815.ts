@@ -12,6 +12,7 @@ import { join } from "node:path";
 import sharp from "sharp";
 import { chromium, type Browser, type Locator, type Page } from "playwright";
 import JSZip from "jszip";
+import { yellowPctFromPng } from "./canvas-yellow";
 
 const OUT = join(process.cwd(), "reports", "track1-v1815-final");
 const PROOF = join(OUT, "proof");
@@ -295,26 +296,6 @@ async function shotCanvas(page: Page): Promise<Buffer | null> {
   } finally {
     await handle.dispose().catch(() => undefined);
   }
-}
-
-async function yellowPctFromPng(buf: Buffer | null): Promise<number> {
-  if (!buf || buf.length < 100) return -1;
-  const { data, info } = await sharp(buf)
-    .ensureAlpha()
-    .raw()
-    .toBuffer({ resolveWithObject: true });
-  let yellow = 0;
-  let opaque = 0;
-  for (let i = 0; i < data.length; i += info.channels) {
-    const a = info.channels === 4 ? data[i + 3]! : 255;
-    if (a < 20) continue;
-    opaque++;
-    const r = data[i]!;
-    const g = data[i + 1]!;
-    const b = data[i + 2]!;
-    if (r > 160 && g > 120 && b < 120 && r - b > 40 && g - b > 20) yellow++;
-  }
-  return opaque ? (100 * yellow) / opaque : 0;
 }
 
 /** True decoded RGBA pixel delta — never compare compressed PNG file bytes. */

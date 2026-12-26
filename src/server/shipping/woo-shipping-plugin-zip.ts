@@ -22,14 +22,14 @@ const BASIS_JS_PATH = `${PLUGIN_SLUG}/assets/basis/basis_transcoder.js`;
 const BASIS_WASM_PATH = `${PLUGIN_SLUG}/assets/basis/basis_transcoder.wasm`;
 
 /** Identifiable storefront plugin version — bump whenever checkout rate policy or Track A storefront contracts change. */
-/** WordPress plugin Version header — v1.8.23 single-apply 3D texture guard + Hub JSON-LD bridge + llms.txt proxy + Build & Ship lead-time badge, v1.8.22 strip-proof w3d-viewer token split, v1.8.21 W3D native handshake + prio-33 survival, v1.8.20 strip-proof guard + photo-mode lock + SSR Starting-at callout, v1.8.19 storefront polish (Cast Ash + Tenjam swatch coverage, multi-pillow/accent sync, geometric lazy-boot camera zoom/near-plane clamp, WAPF hover suppression, Tabletop pill, Precise Fawn 23" repeat, zero-footprint mobile bridge), v1.8.18 storefront rescue, v1.8.17 seamless fabrics + CORS + AccessiBe pin, v1.8.16 UX polish + v1.8.14 Hub32 + v1.8.13 air-gap. */
-export const HUB_SHIPPING_PLUGIN_VERSION: string = "1.8.23";
+/** WordPress plugin Version header — v1.8.24 W3D frame highlight clear on both modes, v1.8.23 single-apply 3D texture guard + Hub JSON-LD bridge + llms.txt proxy + Build & Ship lead-time badge, v1.8.22 strip-proof w3d-viewer token split, v1.8.21 W3D native handshake + prio-33 survival, v1.8.20 strip-proof guard + photo-mode lock + SSR Starting-at callout, v1.8.19 storefront polish (Cast Ash + Tenjam swatch coverage, multi-pillow/accent sync, geometric lazy-boot camera zoom/near-plane clamp, WAPF hover suppression, Tabletop pill, Precise Fawn 23" repeat, zero-footprint mobile bridge), v1.8.18 storefront rescue, v1.8.17 seamless fabrics + CORS + AccessiBe pin, v1.8.16 UX polish + v1.8.14 Hub32 + v1.8.13 air-gap. */
+export const HUB_SHIPPING_PLUGIN_VERSION: string = "1.8.24";
 /** Alias kept for operator notes / Downloads zip labeling. */
 export const HUB_SHIPPING_PLUGIN_PACKAGE_LABEL = HUB_SHIPPING_PLUGIN_VERSION;
 /** Build stamp baked into PHP header so staging can prove the new ZIP is installed. */
 export const HUB_SHIPPING_PLUGIN_BUILD: string = "airgap-a2-ux-polish";
 /** Cache-bust stamp for enqueued JS/WASM URLs (WP Engine / CF / Nitro / Safari). */
-export const HUB_SHIPPING_ASSET_VER: string = "1.8.23-ux";
+export const HUB_SHIPPING_ASSET_VER: string = "1.8.24-ux";
 
 function loadShippingAsset(fileName: string): Buffer {
   const abs = join(process.cwd(), "src", "server", "shipping", "assets", fileName);
@@ -231,7 +231,7 @@ export const CCPATIO_HUB_SHIPPING_PHP = `<?php
 /**
  * Plugin Name: CC Patio Hub Shipping
  * Description: Hub freight quotes (POST /api/shipping/quote) + WooCommerce → CC Patio Hub Sync (1-Click Pull) + local 1-Click Auto-Configure Store + APF canonical SKU guard + native Storefront Add-Ons cart pricing.
- * Version: 1.8.23
+ * Version: 1.8.24
  * Author: CC Patio
  * Requires at least: 5.8
  * Requires PHP: 7.4
@@ -245,8 +245,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 define( 'CCPATIO_HUB_SHIPPING_FILE', __FILE__ );
-define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.23' );
-define( 'CCPATIO_HUB_SHIPPING_ASSET_VER', '1.8.23-ux' );
+define( 'CCPATIO_HUB_SHIPPING_VERSION', '1.8.24' );
+define( 'CCPATIO_HUB_SHIPPING_ASSET_VER', '1.8.24-ux' );
 define( 'CCPATIO_HUB_SHIPPING_BUILD', 'airgap-a2-ux-polish' );
 /** Hard air-gap: never boot Hub GLB v2 / enqueue viewer on www.ccpatio.com storefront. */
 define( 'CCPATIO_3D_V2_STOREFRONT_ENABLED', false );
@@ -351,7 +351,7 @@ function ccpatio_hub_echo_build_meta_once() {
                 return;
         }
         $printed = true;
-        echo '<meta name="x-ccpatio-hub-build" content="1.8.23-airgap-a2-ux-polish" />' . "\\n";
+        echo '<meta name="x-ccpatio-hub-build" content="1.8.24-airgap-a2-ux-polish" />' . "\\n";
 }
 
 function ccpatio_hub_zero_trust_build_meta() {
@@ -1163,7 +1163,7 @@ function ccpatio_hub_sync_render_page() {
                 if (btn) {
                         btn.addEventListener('click', function () {
                                 btn.disabled = true;
-                                log.textContent = 'Pulling feed from Hub (paginated v1.8.23)…\\n';
+                                log.textContent = 'Pulling feed from Hub (paginated v1.8.24)…\\n';
                                 var phase = 'finishes';
                                 var offset = 0;
                                 var limit = 6;
@@ -8835,6 +8835,15 @@ function ccpatio_hub_w3d_render_admin_card() {
  * Capture-phase pointerdown/mousedown/click/change + MutationObserver + immediate DOM pass.
  */
 add_action( 'wp_head', function(){ ccpatio_hub_try_action( 'ccpatio_hub_v1816_ux_polish_css_emit' ); }, 99 );
+/*
+ * W3D frame highlight invariant (applies to every W3D footer hook below, both modes):
+ * - W3DViewer.selectMaterialTarget sets a 0xd89b2b emissive highlight on the shared frame material.
+ * - It runs twice per swatch pick, once from the click handler and once from the change handler.
+ * - The viewer relies on applySwatchTexture / clearMaterialHighlight to clear that highlight;
+ *   applySwatchTexture clears it on every call, including its repeated-texture early return.
+ * - Any future wrapper, guard, dedupe or new W3D mode must preserve that clear path. A swallowed
+ *   applySwatchTexture call leaves the frame tinted gold until the next pick.
+ */
 add_action( 'wp_footer', function(){
         $native = function_exists( 'ccpatio_hub_w3d_is_native' ) ? ccpatio_hub_w3d_is_native() : array( 'native' => false );
         // Native: polish once, never the legacy guard.
@@ -9100,7 +9109,7 @@ function ccpatio_hub_v1816_ux_polish() {
         }
         $mob_trap_guard = ( defined( 'CCPATIO_LEGACY_MOBILE_3D_BRIDGE_ENABLED' ) && CCPATIO_LEGACY_MOBILE_3D_BRIDGE_ENABLED ) ? '' : 'if(!isV2Engine())return;';
         echo '<script id="ccpatio-v1816-ux-polish"${CCPATIO_INLINE_NO_OPTIMIZE_ATTRS}>(function(){'
-                . 'var WV="w3d"+"-vi"+"ewer";if(window.__ccpatioUxPolish)return;window.__ccpatioUxPolish="1.8.23-airgap-a2-ux-polish";'
+                . 'var WV="w3d"+"-vi"+"ewer";if(window.__ccpatioUxPolish)return;window.__ccpatioUxPolish="1.8.24-airgap-a2-ux-polish";'
                 . 'var PID=' . (string) $pid . ';'
                 . $w3d_meta_js
                 . 'function ready(fn){if(document.readyState!=="loading")fn();else document.addEventListener("DOMContentLoaded",fn);}'
@@ -9179,6 +9188,7 @@ function ccpatio_hub_v1816_ux_polish() {
                 . 'function armMediaMo(){if(_mediaMoDead||!window.MutationObserver)return;var root=mediaRoot();if(!root)return;try{_mediaMo=new MutationObserver(function(){if(_uxBusy||_mediaMoDead)return;scheduleUxRefresh();});_mediaMo.observe(root,{childList:true,subtree:true});}catch(e){}function watchMount(){var stage=document.querySelector("."+WV+"--product-gallery.is-loaded, .woocommerce-product-gallery."+WV+"-active canvas, ."+WV+"--product-gallery canvas");if(stage){setTimeout(killMediaMo,2500);return true;}return false;}if(!watchMount()){var tries=0;var iv=setInterval(function(){tries++;if(watchMount()||tries>40)clearInterval(iv);},250);}setTimeout(killMediaMo,8000);}'
                 . 'function bootUx(){ensureMainHeader();classifySwatches();if(!window.__ccpatioPillowCtrlV1819){tagPillowTargets();armPillowIsolationGuard();}bindCameraClamp();document.addEventListener("ccpatio:pillow-fabric",onPillowFabric);bindSolidHoverSuppress();bindCanvasYellowClear();enableStickyDesktop();relabelPills();dedupeDesktopGalleries();dedupe30812();stageNotes();ensureView3dPill();bindTotalsGuard();mobileScrollTrap();armAccessiBePin();armMediaMo();try{window.__ccpatioDedupeDesktopGalleries=dedupeDesktopGalleries;}catch(eW){}}'
                 . 'ready(function(){bootUx();window.addEventListener("load",function(){relabelPills();dedupeDesktopGalleries();dedupe30812();stageNotes();ensureView3dPill();mobileScrollTrap();enableStickyDesktop();pinAccessiBe();if(!window.__ccpatioPillowCtrlV1819)armPillowIsolationGuard();},true);window.addEventListener("resize",function(){dedupeDesktopGalleries();enableStickyDesktop();ensureView3dPill();mobileScrollTrap();pinAccessiBe();},{passive:true});document.addEventListener("pointerdown",onPillowSwatchPick,true);document.addEventListener("click",function(ev){var t=ev.target;if(!(t instanceof Element))return;if(t.closest("[data-w3d-material-target],.w3d-material-selector,.ccpatio-mobile-"+"3d-toggle,.flex-control-nav,a.woocommerce-product-gallery__trigger,.cc-v1816-view-3d-btn")){scheduleUxRefresh();}onPillClick(ev);onPillowSwatchPick(ev);},true);document.addEventListener("change",onPillowSwatchPick,true);document.addEventListener("w3d-material-target-change",function(){scheduleClearYellow();relabelPills();ensureView3dPill();},true);document.addEventListener("pointermove",positionTexturedZoom,true);});'
+                . ccpatio_hub_w3d_highlight_clear_js()
                 . '})();</script>' . "\\n";
 }
 
@@ -9192,7 +9202,7 @@ function ccpatio_hub_v1816_ux_polish_native() {
         }
         // Split tag open via concat so the v1819 opening-tag lock stays byte-stable.
         echo '<' . 'script id="ccpatio-v1816-ux-polish"${CCPATIO_INLINE_NO_OPTIMIZE_ATTRS}>(function(){'
-                . 'if(window.__ccpatioUxPolish)return;window.__ccpatioUxPolish="1.8.23-airgap-a2-ux-polish";'
+                . 'if(window.__ccpatioUxPolish)return;window.__ccpatioUxPolish="1.8.24-airgap-a2-ux-polish";'
                 . 'var PID=' . (string) $pid . ';'
                 . 'function ready(fn){if(document.readyState!=="loading")fn();else document.addEventListener("DOMContentLoaded",fn);}'
                 . 'function qsa(s,r){return Array.prototype.slice.call((r||document).querySelectorAll(s));}'
@@ -9208,7 +9218,30 @@ function ccpatio_hub_v1816_ux_polish_native() {
                 . 'function bindTotalsGuard(){qsa("form.variations_form").forEach(function(form){syncTotalsGuard(form);qsa("select",form).forEach(function(s){s.addEventListener("change",function(){syncTotalsGuard(form);});});try{if(window.jQuery){window.jQuery(form).on("found_variation reset_data woocommerce_variation_has_changed show_variation hide_variation check_variations",function(){syncTotalsGuard(form);});}}catch(e){}});}'
                 . 'function ensureMainHeader(){try{if(!document.querySelector(".main-header")){var d=document.createElement("div");d.className="main-header";d.hidden=true;d.setAttribute("aria-hidden","true");d.style.display="none";(document.body||document.documentElement).appendChild(d);}}catch(e){}}'
                 . 'ready(function(){ensureMainHeader();bindTotalsGuard();});'
+                . ccpatio_hub_w3d_highlight_clear_js()
                 . '})();</' . 'script>' . "\\n";
+}
+
+/**
+ * Swatch-pick backstop for the W3D frame highlight (see the invariant above the swatch footer hook).
+ * The native and the legacy UX polish scripts both emit this one script, so the two modes share a
+ * single clear path. After a swatch-originated w3d-material-target-change it calls the viewer
+ * instance's clearMaterialHighlight() on the next animation frame. Zeroing the emissive colour alone
+ * is not enough: the viewer would keep the frame in highlightedMaterials.
+ */
+function ccpatio_hub_w3d_highlight_clear_js() {
+        return '(function(){if(window.__ccW3dHighlightClear)return;window.__ccW3dHighlightClear=1;'
+                . 'var WV="w3d"+"-vi"+"ewer";var SEL="[data-w3d-config],."+WV+"--product-gallery,."+WV+"-container";'
+                . 'var raf=window.requestAnimationFrame?window.requestAnimationFrame.bind(window):function(f){return setTimeout(f,16);};'
+                . 'var pickAt=0,queued=false,pending=[];'
+                . 'function markPick(ev){try{var t=ev&&ev.target;if(!t||!t.closest)return;if(t.closest("[data-w3d-material-target]")){pickAt=0;return;}if(t.closest(".wapf-swatch")||t.closest(".wapf-field-container input"))pickAt=Date.now();}catch(e){}}'
+                . 'function viewersFor(ev){var t=ev&&ev.target;var v=(t&&t.closest)?t.closest(SEL):null;if(v)return [v];return Array.prototype.slice.call(document.querySelectorAll(SEL));}'
+                . 'function clearOne(v){try{var W=window.W3DViewer;if(!v||!W||typeof W.boot!=="function")return;var inst=W.boot(v);if(!inst||typeof inst.clearMaterialHighlight!=="function")return;inst.clearMaterialHighlight();if(inst.renderer&&inst.scene&&inst.camera&&typeof inst.renderer.render==="function")inst.renderer.render(inst.scene,inst.camera);}catch(e){}}'
+                . 'function flush(){queued=false;var list=pending.splice(0);for(var i=0;i<list.length;i++)clearOne(list[i]);}'
+                . 'function onTargetChange(ev){if(!pickAt||Date.now()-pickAt>1500)return;var list=viewersFor(ev);for(var i=0;i<list.length;i++){if(pending.indexOf(list[i])<0)pending.push(list[i]);}if(!queued&&pending.length){queued=true;raf(flush);}}'
+                . 'document.addEventListener("pointerdown",markPick,true);document.addEventListener("click",markPick,true);document.addEventListener("change",markPick,true);'
+                . 'document.addEventListener("w3d-material-target-change",onTargetChange,true);'
+                . '})();';
 }
 
 /* -------------------------------------------------------------------------- */
@@ -9242,6 +9275,8 @@ function ccpatio_hub_v1823_switch_on( $option ) {
  * applies once and returns the first result; a different texture on the same slot always applies
  * (latest wins). Emitted on BOTH native and legacy paths; ccpatio_hub_legacy_w3d_swatch_guard()
  * is unchanged and still owns the legacy path at wp_footer/33.
+ * applySwatchTexture is deliberately not wrapped: every call must reach the viewer so it clears the
+ * frame highlight (see the W3D frame highlight invariant above the swatch footer hook).
  */
 add_action( 'wp_footer', function(){ ccpatio_hub_try_action( 'ccpatio_hub_w3d_apply_texture_guard' ); }, 34 );
 function ccpatio_hub_w3d_apply_texture_guard() {
@@ -9262,9 +9297,8 @@ function ccpatio_hub_w3d_apply_texture_guard() {
                 . 'guarded.__ccApplyTexGuard=true;guarded.__ccApplyTexGuardOriginal=fn;host[name]=guarded;'
                 . 'try{Object.defineProperty(host,mk,{value:true,configurable:true});}catch(eD){host[mk]=true;}return true;}catch(eW){return false;}}'
                 . 'function install(){var W=window.W3DViewer;if(!W)return false;'
-                . 'wrap(W,"applySwatchTexture",function(viewer,url,slot){return oid(viewer)+"|"+String(slot==null?"":slot)+"|"+String(url||"");});'
                 . 'wrap(W,"applyTexture",function(target,url,mapProp){return oid(target)+"|"+String(mapProp||"map")+"|"+String(url||"");});'
-                . 'if(W.prototype){wrap(W.prototype,"applySwatchTexture",function(url,slot){return "p|"+String(slot==null?"":slot)+"|"+String(url||"");});'
+                . 'if(W.prototype){'
                 . 'wrap(W.prototype,"applyTexture",function(material,url,mapProp){return oid(material)+"|"+String(mapProp||"map")+"|"+String(url||"");});}'
                 . 'return true;}'
                 . 'var tries=0;var iv=setInterval(function(){tries+=1;install();if(tries>=40)clearInterval(iv);},250);install();'
@@ -9539,7 +9573,7 @@ Contributors: ccpatio
 Requires at least: 5.8
 Tested up to: 6.7
 Requires PHP: 7.4
-Stable tag: 1.8.23
+Stable tag: 1.8.24
 License: Proprietary
 
 Bridges WooCommerce checkout shipping to Hub Middleware (https://hub.ccpatio.com/api/shipping/quote),
@@ -9547,6 +9581,8 @@ provides WooCommerce → CC Patio Hub Sync (1-Click Pull & Sync), local 1-Click 
 native Optional Add-Ons dynamic cart pricing, Track A buyer-option contracts (singleton axis prune,
 exclusive upfront add-ons, conditional Dekton, interactive fabric color), and APF → canonical Katana
 SKU order-meta guard (_ccpatio_cushion_sku / _ccpatio_frame_sku / _ccpatio_tabletop_sku / _ccpatio_addons_selected_json).
+
+v1.8.24 (airgap-a2-ux-polish): W3D frame highlight clear. The texture guard no longer wraps W3DViewer.applySwatchTexture (applyTexture keeps its per-frame dedupe), so the viewer clears its frame selection highlight on every swatch pick, and the native and legacy UX polish scripts both call clearMaterialHighlight() on the next frame after a swatch-originated w3d-material-target-change. Shipping quote, add-on cart pricing and the 32 finish swatches are unchanged.
 
 v1.8.23 (airgap-a2-ux-polish): Single-apply 3D texture guard — W3DViewer.applySwatchTexture / applyTexture wrapped once (marker __ccApplyTexGuard) so an identical viewer + slot + texture inside one animation frame applies once (latest texture always wins), on native and legacy paths; Hub JSON-LD bridge in wp_head behind ccpatio_hub_jsonld_live (default OFF; 2.5s timeout, 1h cache, fail-silent, JSON_HEX_TAG|JSON_HEX_AMP re-encode, duplicate WooCommerce / SASWP / Rank Math Product markup suppressed when it prints); /llms.txt + /llms-full.txt proxy behind ccpatio_hub_llms_proxy (default OFF; text/markdown, 1h cache, Hub X-Robots-Tag forwarded); Pull & Sync stores the Hub Build & Ship lead time (_ccpatio_lead_time_label / _ccpatio_min_handling_days / _ccpatio_max_handling_days / _ccpatio_origin_kind) and the product summary shows an esc_html ccpatio-hub-lead-time badge. Shipping quote, add-on cart pricing and the 32 finish swatches are unchanged.
 
@@ -9592,11 +9628,11 @@ v1.8.2 (TJM fabric guard + E-Commerce fabric lock): FIN-TJM-*/3P-* never render 
 
 v1.8.1 (flea fly-through remediation): Hub draftPostIds twins are drafted and their SKUs released as DRAFT-DUP-<id>-<sku> BEFORE bind so the canonical post claims its SKU (WOOSAH-TWIN); overwrite_legacy_media only replaces the gallery with a non-empty Hub gallery and otherwise keeps the existing gallery minus the hero; required swatch validation ignores hidden inputs; showroom_inquiry PDPs never show "out of stock"; WAPF Options / Grand total re-sync after WAPF re-renders.
 
-Build: airgap-a2-ux-polish (v1.8.23) — single-apply 3D texture guard + Hub JSON-LD bridge + llms.txt proxy + lead-time badge + strip-proof w3d-viewer token split + zoomImg suppress + storefront rescue (Elementor-safe accordions + stale-copy filter + Hub Optional Add-Ons live + accent pillow 3D + camera clamp + _w3d_* self-heal + content-addressed fabrics) + CORS guard + AccessiBe mobile pin + UX polish suite (footer-path fix + dual-gallery + View in 3D pill) + hard v2 air-gap + Legacy-W3D Hub-32 Swatch Guard + legacy .obj default + $25 'edit'-context purchasable floor + fail-closed commerce guard + multi-pass cart pricing + HPOS/Blocks FeaturesUtil + ≤16s quote timeout + Pull commerce-mode ringfence.
+Build: airgap-a2-ux-polish (v1.8.24) — single-apply 3D texture guard + Hub JSON-LD bridge + llms.txt proxy + lead-time badge + strip-proof w3d-viewer token split + zoomImg suppress + storefront rescue (Elementor-safe accordions + stale-copy filter + Hub Optional Add-Ons live + accent pillow 3D + camera clamp + _w3d_* self-heal + content-addressed fabrics) + CORS guard + AccessiBe mobile pin + UX polish suite (footer-path fix + dual-gallery + View in 3D pill) + hard v2 air-gap + Legacy-W3D Hub-32 Swatch Guard + legacy .obj default + $25 'edit'-context purchasable floor + fail-closed commerce guard + multi-pass cart pricing + HPOS/Blocks FeaturesUtil + ≤16s quote timeout + Pull commerce-mode ringfence.
 
 == Setup ==
-1. Upload and activate this plugin (v1.8.23 / build airgap-a2-ux-polish) on your WooCommerce store.
-2. Confirm Plugins list shows Version 1.8.23 (and CC Patio Build: airgap-a2-ux-polish in the plugin header). Confirm view-source meta name="x-ccpatio-hub-build" content="1.8.23-airgap-a2-ux-polish".
+1. Upload and activate this plugin (v1.8.24 / build airgap-a2-ux-polish) on your WooCommerce store.
+2. Confirm Plugins list shows Version 1.8.24 (and CC Patio Build: airgap-a2-ux-polish in the plugin header). Confirm view-source meta name="x-ccpatio-hub-build" content="1.8.24-airgap-a2-ux-polish".
 3. Activation auto-sets lbs/in/calc_taxes and attaches CC Patio Hub Freight to the US zone when possible.
 4. Authenticated Hub downloads pre-bake Hub URL + shared secret (still editable under WP Admin → WooCommerce → CC Patio Hub Sync AND the shipping method instance settings).
 5. Click "1-Click Auto-Configure Store Settings, Webhooks, Shipping Zone & TaxJar Flags".
