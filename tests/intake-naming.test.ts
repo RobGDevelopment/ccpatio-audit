@@ -182,7 +182,7 @@ describe("Phase F naming & schema convention guards", () => {
     }
 
     const runbook = fs.readFileSync(
-      path.resolve(process.cwd(), "docs/IT_RUNBOOK.md"),
+      path.resolve(process.cwd(), "docs/RUNBOOK.md"),
       "utf8",
     );
     expect(runbook).toContain("## 10. Naming & schema standards");

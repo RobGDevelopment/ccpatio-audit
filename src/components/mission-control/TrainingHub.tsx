@@ -700,7 +700,9 @@ export function TrainingHub() {
             </h2>
             <p className="mt-1 max-w-2xl text-sm text-slate-500">
               One-screen guides for catalog, 3D, test orders, failed syncs, and environment
-              pre-flight. Full copies live in the IT / Mission Control runbooks and{" "}
+              pre-flight. Full copies live in{" "}
+              <code className="rounded bg-slate-100 px-1 text-[11px]">docs/RUNBOOK.md</code>{" "}
+              (the steady-state runbook) and{" "}
               <code className="rounded bg-slate-100 px-1 text-[11px]">docs/sop/</code>.
             </p>
           </div>
@@ -710,7 +712,7 @@ export function TrainingHub() {
           {[
             {
               title: "Add a product",
-              path: "docs/IT_RUNBOOK.md § Operator Playbooks",
+              path: "docs/RUNBOOK.md § Operator Playbooks",
               detail: "Mint FIN-* in Catalog & Swatches → enrich → promote deliberately.",
             },
             {
@@ -735,7 +737,7 @@ export function TrainingHub() {
             },
             {
               title: "Naming & schema guards",
-              path: "docs/IT_RUNBOOK.md § Naming & schema standards",
+              path: "docs/RUNBOOK.md § Naming & schema standards",
               detail: "SKU mint, finish/swatch fields, 3D asset map, Woo meta keys.",
             },
           ].map((item) => (

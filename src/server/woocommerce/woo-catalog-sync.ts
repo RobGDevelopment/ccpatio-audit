@@ -2245,7 +2245,7 @@ export async function pushParentToWoo(
      * overwrite_legacy_media request. Omitted → the parent's own preserveExistingImages.
      */
     preserveWpImages?: boolean;
-    /** Actor classification forwarded to buildSurgicalWooPayload (fail-closed D-6). */
+    /** Actor classification forwarded to buildSurgicalWooPayload; refuse partner-actor production writes before building a payload. */
     actor?: { partner: boolean };
   },
 ): Promise<{

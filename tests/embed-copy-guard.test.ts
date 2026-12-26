@@ -308,39 +308,33 @@ describe("Phase F swatch, catalog & stack health clarity", () => {
     expect(portal).toContain("Connected · ${wooProbe.host}");
   });
 
-  it("ships Phase F operator playbooks and Training Hub cross-links", () => {
+  it("ships operator playbooks and Training Hub cross-links", () => {
     const playbooks = [
       "docs/sop/ADD_3D_MODEL.md",
       "docs/sop/TEST_ORDER_PLAYBOOK.md",
       "docs/sop/FAILED_SYNC_PLAYBOOK.md",
       "docs/sop/ENV_AND_PREFLIGHT.md",
-      "docs/IT_RUNBOOK.md",
-      "docs/MISSION_CONTROL_RUNBOOK.md",
+      "docs/RUNBOOK.md",
     ];
     for (const rel of playbooks) {
       const full = path.resolve(process.cwd(), rel);
       expect(fs.existsSync(full), rel).toBe(true);
     }
 
-    const itRunbook = fs.readFileSync(
-      path.resolve(process.cwd(), "docs/IT_RUNBOOK.md"),
+    const runbook = fs.readFileSync(
+      path.resolve(process.cwd(), "docs/RUNBOOK.md"),
       "utf8",
     );
-    expect(itRunbook).toContain("## 11. Operator Playbooks");
-    expect(itRunbook).toContain("### Add a product");
-    expect(itRunbook).toContain("### Upload 3D models");
-    expect(itRunbook).toContain("### Run a test order");
-    expect(itRunbook).toContain("### Handle a failed sync");
-    expect(itRunbook).toContain("### Environment badge & pre-flight checklist");
-    expect(itRunbook).toContain("Woo · not configured");
-    expect(itRunbook).toContain("Probe Failed");
-
-    const mc = fs.readFileSync(
-      path.resolve(process.cwd(), "docs/MISSION_CONTROL_RUNBOOK.md"),
-      "utf8",
-    );
-    expect(mc).toContain("Hub Operator Playbooks");
-    expect(mc).toContain("docs/sop/ENV_AND_PREFLIGHT.md");
+    expect(runbook).toContain("## 11. Operator Playbooks");
+    expect(runbook).toContain("### Add a product");
+    expect(runbook).toContain("### Upload 3D models");
+    expect(runbook).toContain("### Run a test order");
+    expect(runbook).toContain("### Handle a failed sync");
+    expect(runbook).toContain("### Environment badge & pre-flight checklist");
+    expect(runbook).toContain("Woo · not configured");
+    expect(runbook).toContain("Probe Failed");
+    expect(runbook).toContain("Hub Operator Playbooks");
+    expect(runbook).toContain("docs/sop/ENV_AND_PREFLIGHT.md");
 
     const training = fs.readFileSync(
       path.resolve(process.cwd(), "src/components/mission-control/TrainingHub.tsx"),
